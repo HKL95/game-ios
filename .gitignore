@@ -1,0 +1,9 @@
+# Game files are copyrighted: never commit them
+*.win
+*.dat
+*.csv
+*.ogg
+*.exe
+*.dll
+*.ipa
+options.ini
