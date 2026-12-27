@@ -23,7 +23,7 @@ enum { STICK_DPAD, STICK_ANALOG, STICK_OFF };
 typedef struct {
     int map[CONTROLS_BUTTONS]; // what the game receives for each button, -1 for nothing
     int touchMode, leftStick;
-    bool rightStick, haptics, floatingPad, launcher;
+    bool rightStick, haptics, floatingPad, launcher, externalDisplay;
     float touchSize, touchOpacity, deadzone;
 } ControlsConfig;
 
@@ -35,6 +35,9 @@ static const char* const CONTROLS_DEFAULT_ENV =
     "\n"
     "# Show the settings screen when the game starts: 1 or 0\n"
     "LAUNCHER=1\n"
+    "\n"
+    "# On a TV or monitor: 1 = the game fills it and the phone holds the buttons, 0 = mirror the phone\n"
+    "EXTERNAL_DISPLAY=1\n"
     "\n"
     "# On-screen buttons: auto (hidden while a controller is connected), always, off\n"
     "TOUCH_CONTROLS=auto\n"
@@ -61,7 +64,7 @@ static inline void Controls_defaults(ControlsConfig* c) {
     for (int i = 0; i < CONTROLS_BUTTONS; i++) c->map[i] = i;
     c->touchMode = TOUCH_AUTO;
     c->leftStick = STICK_DPAD;
-    c->rightStick = c->haptics = c->floatingPad = c->launcher = true;
+    c->rightStick = c->haptics = c->floatingPad = c->launcher = c->externalDisplay = true;
     c->touchSize = c->touchOpacity = 1.0f;
     c->deadzone = 0.35f;
 }
@@ -87,6 +90,7 @@ static inline bool controlsFlag(const char* value, bool fallback) {
 
 static inline void controlsSet(ControlsConfig* c, const char* key, const char* value) {
     if (!strcasecmp(key, "LAUNCHER")) c->launcher = controlsFlag(value, c->launcher);
+    else if (!strcasecmp(key, "EXTERNAL_DISPLAY")) c->externalDisplay = controlsFlag(value, c->externalDisplay);
     else if (!strcasecmp(key, "TOUCH_CONTROLS"))
         c->touchMode = !strcasecmp(value, "always") ? TOUCH_ALWAYS : !strcasecmp(value, "off") ? TOUCH_OFF : TOUCH_AUTO;
     else if (!strcasecmp(key, "TOUCH_SIZE")) c->touchSize = controlsNumber(value, 0.7f, 1.2f, c->touchSize);

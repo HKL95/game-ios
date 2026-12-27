@@ -16,9 +16,15 @@ Then sign and install `MMXVN.ipa` with Sideloadly or AltStore, or open it in Liv
 
 ## Settings
 
-The game opens on a settings screen: on-screen buttons, controller sticks and button mapping. They are saved in
-`env.txt` in the app's Documents folder, which can also be edited by hand (from the settings screen or the Files app).
-`LAUNCHER=0` skips the screen.
+The game opens on a settings screen: TV or monitor, on-screen buttons, controller sticks and button mapping. They are
+saved in `env.txt` in the app's Documents folder, which can also be edited by hand (from the settings screen or the
+Files app). `LAUNCHER=0` skips the screen.
+
+With a display connected, the game fills it and the phone holds the buttons. `EXTERNAL_DISPLAY=0` leaves the display
+mirroring the phone instead.
+
+Earlier builds saved some settings files wrongly, which made buttons stick. The app renames such a file to
+`<name>.broken` when it starts, and the game writes a fresh one.
 
 ## Reproducing a gameplay bug
 

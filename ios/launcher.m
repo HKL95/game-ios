@@ -67,7 +67,7 @@ static void setValue(NSString* key, NSString* value) {
 
 // MARK: - settings screen
 
-enum { SECTION_PLAY, SECTION_TOUCH, SECTION_STICKS, SECTION_MAPPING, SECTION_MORE, SECTION_COUNT };
+enum { SECTION_PLAY, SECTION_TV, SECTION_TOUCH, SECTION_STICKS, SECTION_MAPPING, SECTION_MORE, SECTION_COUNT };
 static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB, BUTTON_RB, BUTTON_LT, BUTTON_RT,
                               BUTTON_SELECT, BUTTON_START };
 #define MAPPED_COUNT 10
@@ -98,6 +98,7 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
 - (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case SECTION_PLAY: return 1;
+        case SECTION_TV: return 1;
         case SECTION_TOUCH: return 5;
         case SECTION_STICKS: return 3;
         case SECTION_MAPPING: return MAPPED_COUNT;
@@ -107,6 +108,7 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
 
 - (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
+        case SECTION_TV: return @"TV or monitor";
         case SECTION_TOUCH: return @"On-screen buttons";
         case SECTION_STICKS: return @"Controller sticks";
         case SECTION_MAPPING: return @"Button mapping";
@@ -116,6 +118,7 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
 }
 
 - (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == SECTION_TV) return @"On: the game fills the display and the phone holds the buttons. Off: the display mirrors the phone.";
     if (section == SECTION_MAPPING) return @"What the game receives when you press each button, on a controller or on screen.";
     if (section == SECTION_MORE) return @"These settings are saved in env.txt, in this app's Documents folder.";
     return nil;
@@ -201,6 +204,9 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return cell;
     }
+    if (path.section == SECTION_TV)
+        return [self switchRow:@"Full screen on the display" on:c->externalDisplay
+                       changed:^(bool on) { setValue(@"EXTERNAL_DISPLAY", on ? @"1" : @"0"); }];
     if (path.section == SECTION_TOUCH) {
         switch (path.row) {
             case 0: return [self choiceRow:@"Show" key:@"TOUCH_CONTROLS" labels:@[@"Auto", @"Always", @"Off"]

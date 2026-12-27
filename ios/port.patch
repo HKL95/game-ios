@@ -172,7 +172,7 @@ index 63d53f8..93e9227 100644
          logError("Audio: Failed to initialize playback device (error %d)\n", deviceResult);
          return;
 diff --git a/src/backends/sdl3.c b/src/backends/sdl3.c
-index 616e247..bd2d534 100644
+index 616e247..4c9190d 100644
 --- a/src/backends/sdl3.c
 +++ b/src/backends/sdl3.c
 @@ -10,6 +10,11 @@
@@ -187,7 +187,7 @@ index 616e247..bd2d534 100644
  
  static Runner *g_runner;
  static int32_t fbWidth, fbHeight;
-@@ -17,6 +22,34 @@ static SDL_Surface* scr;
+@@ -17,6 +22,45 @@ static SDL_Surface* scr;
  static SDL_Window *window;
  static SDL_Gamepad* openControllers[MAX_GAMEPADS];
  
@@ -217,12 +217,23 @@ index 616e247..bd2d534 100644
 +    void (*finish)(void) = (void (*)(void))SDL_GL_GetProcAddress("glFinish");
 +    if (finish) finish();
 +}
++
++// SDL on iOS shows whatever renderbuffer is bound when it swaps, and the renderer leaves a surface's depth buffer
++// bound. Without SDL's own bound again, no frame reaches the screen.
++static void bindViewRenderbuffer(SDL_Window* sdlWindow) {
++    void (*bind)(unsigned int, unsigned int) = (void (*)(unsigned int, unsigned int))SDL_GL_GetProcAddress("glBindRenderbuffer");
++    unsigned int view = (unsigned int)SDL_GetNumberProperty(SDL_GetWindowProperties(sdlWindow), SDL_PROP_WINDOW_UIKIT_OPENGL_RENDERBUFFER_NUMBER, 0);
++    if (bind && view) bind(0x8D41 /* GL_RENDERBUFFER */, view);
++    static bool logged = false;
++    if (!logged) logInfo("Screen: showing the first frame, view buffer %u\n", view);
++    logged = true;
++}
 +#endif
 +
  static const int SDL_TO_GML_BUTTON[SDL_GAMEPAD_BUTTON_COUNT] = {
      [SDL_GAMEPAD_BUTTON_SOUTH]          = 0,
      [SDL_GAMEPAD_BUTTON_EAST]           = 1,
-@@ -69,6 +102,12 @@ static SDL_Window *tryOpenWindow(int reqW, int reqH, const char* title, Uint32 f
+@@ -69,6 +113,12 @@ static SDL_Window *tryOpenWindow(int reqW, int reqH, const char* title, Uint32 f
          SDL_Window *newWindow;
          int contextFlags = 0;
  
@@ -235,7 +246,7 @@ index 616e247..bd2d534 100644
          SDL_GL_ResetAttributes();
  #ifndef NDEBUG
          contextFlags |= SDL_GL_CONTEXT_DEBUG_FLAG;
-@@ -117,6 +156,11 @@ void platformSetWindowTitle(const char* title) {
+@@ -117,6 +167,11 @@ void platformSetWindowTitle(const char* title) {
  
  bool platformGetWindowSize(int32_t* outW, int32_t* outH) {
      if (!outW || !outH) return false;
@@ -247,7 +258,7 @@ index 616e247..bd2d534 100644
      *outW = fbWidth;
      *outH = fbHeight;
      return true;
-@@ -128,6 +172,11 @@ bool platformGetScaledWindowSize(int32_t* outW, int32_t* outH) {
+@@ -128,6 +183,11 @@ bool platformGetScaledWindowSize(int32_t* outW, int32_t* outH) {
  
  void platformSetWindowSize(int32_t width, int32_t height) {
      if (width <= 0 || height <= 0) return;
@@ -259,7 +270,7 @@ index 616e247..bd2d534 100644
      fbWidth = width;
      fbHeight = height;
      SDL_SetWindowSize(window, width, height);
-@@ -153,6 +202,9 @@ void platformGetMousePos(double *xPos, double *yPos) {
+@@ -153,6 +213,9 @@ void platformGetMousePos(double *xPos, double *yPos) {
  }
  
  static bool platformGetWindowFocus(void) {
@@ -269,7 +280,7 @@ index 616e247..bd2d534 100644
      return SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS;
  }
  
-@@ -176,6 +228,9 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
+@@ -176,6 +239,9 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
      }
  
      Uint32 flags = (gfx == SOFTWARE ? 0 : SDL_WINDOW_OPENGL) | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE);
@@ -279,7 +290,7 @@ index 616e247..bd2d534 100644
      fbWidth = reqW;
      fbHeight = reqH;
  
-@@ -209,10 +264,101 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
+@@ -209,10 +275,101 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
          scr = SDL_GetWindowSurface(window);
  
      platformSetWindowFullscreen(fullscreen);
@@ -381,7 +392,21 @@ index 616e247..bd2d534 100644
  void platformExit(void) {
      SDL_Quit();
  }
-@@ -455,7 +601,10 @@ bool platformHandleEvents(void) {
+@@ -286,8 +443,12 @@ void platformSwapBuffers(void) {
+     }
+ #endif
+ #if defined(ENABLE_LEGACY_GL) || defined(ENABLE_MODERN_GL)
+-    if (gfx == LEGACY_GL || gfx == MODERN_GL)
++    if (gfx == LEGACY_GL || gfx == MODERN_GL) {
++#ifdef PLATFORM_IOS
++        bindViewRenderbuffer(window);
++#endif
+         SDL_GL_SwapWindow(window);
++    }
+ #endif
+ }
+ 
+@@ -455,7 +616,10 @@ bool platformHandleEvents(void) {
                  break;
              case SDL_EVENT_GAMEPAD_ADDED: {
                  int device_index = e.cdevice.which;
@@ -393,7 +418,7 @@ index 616e247..bd2d534 100644
                      if (openControllers[i] == NULL) {
                          openControllers[i] = SDL_OpenGamepad(device_index);
                          break;
-@@ -480,6 +629,13 @@ bool platformHandleEvents(void) {
+@@ -480,6 +644,13 @@ bool platformHandleEvents(void) {
              case SDL_EVENT_QUIT:
                  should_exit = true;
                  break;
@@ -407,7 +432,7 @@ index 616e247..bd2d534 100644
              default:
                  break;
          }
-@@ -535,6 +691,11 @@ bool platformHandleEvents(void) {
+@@ -535,6 +706,11 @@ bool platformHandleEvents(void) {
          }
      }
  
@@ -675,7 +700,7 @@ index 71fc079..c111514 100644
      return ctx;
  }
 diff --git a/src/vm_builtins.c b/src/vm_builtins.c
-index 704942f..2931765 100644
+index 704942f..ae15324 100644
 --- a/src/vm_builtins.c
 +++ b/src/vm_builtins.c
 @@ -8741,6 +8741,8 @@ static RValue builtin_application_surface_draw_enable(VMContext* ctx, RValue* ar
@@ -696,7 +721,111 @@ index 704942f..2931765 100644
  static RValue builtin_file_exists(VMContext* ctx, RValue* args, int32_t argCount) {
      REQUIRE_ARGC_AT_LEAST("file_exists", 1, RValue_makeBool(false));
      const char* path = (args[0].type == RVALUE_STRING ? args[0].string : "");
-@@ -25194,6 +25198,31 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+@@ -17887,11 +17891,19 @@ static RValue builtin_array_create(VMContext* ctx, RValue* args, int32_t argCoun
+     return arr;
+ }
+ 
++// A struct used as a value is the struct itself, as in GameMaker's own runners. Handing out its numeric id instead loses
++// that: typeof() says "int32" and is_struct() is false, so scripts that accept "a sprite or an animation struct" take the id
++// for a sprite.
++static RValue selfOrOtherValue(Instance* inst) {
++    if (inst->objectIndex == STRUCT_OBJECT_INDEX) return RValue_makeStructAndIncRef(inst);
++    return RValue_makeInstanceRef((int32_t) inst->instanceId);
++}
++
+ // @@This@@ - GMS2 internal function returning the current instance's ID.
+ // Emitted by the GMS2 compiler for expressions like `self` when used as a value.
+ static RValue builtin_This(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
+     Instance* instance = (Instance *)requireNotNullMessage(ctx->currentCallFrame->self, "Called @@This@@ while there isn't a current instance on the context!");
+-    return RValue_makeInstanceRef((int32_t) instance->instanceId);
++    return selfOrOtherValue(instance);
+ }
+ 
+ // @@Global@@ - GMS2 internal function returning the "global" instance's ID.
+@@ -17903,10 +17915,10 @@ static RValue builtin_Global(MAYBE_UNUSED VMContext* ctx, MAYBE_UNUSED RValue* a
+ // Falls back to the current instance when there is no other (matches GML semantics outside with/collision).
+ static RValue builtin_Other(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
+     Instance* other = ctx->currentCallFrame->other;
+-    if (other != nullptr) return RValue_makeInstanceRef((int32_t) other->instanceId);
++    if (other != nullptr) return selfOrOtherValue(other);
+     Instance* inst = ctx->currentCallFrame->self;
+     if (inst == nullptr) return RValue_makeInt32(INSTANCE_SELF);
+-    return RValue_makeInstanceRef((int32_t) inst->instanceId);
++    return selfOrOtherValue(inst);
+ }
+ 
+ #if IS_WAD17_OR_HIGHER_ENABLED
+@@ -19434,7 +19446,50 @@ static void jsonEncodeReal(JsonWriter* writer, GMLReal value, bool useFloatMarke
+     JsonWriter_rawValue(writer, buf);
+ }
+ 
+-static void jsonEncodeValue(JsonWriter* writer, RValue val, bool useFloatMarkers, DataWin* dataWin) {
++static void jsonEncodeValue(VMContext* ctx, JsonWriter* writer, RValue val, bool useFloatMarkers, int depth);
++
++// ds_map_add_list / ds_map_add_map keep the nested id in a small container struct (see makeMapListContainer), so
++// json_encode has to write what the container holds. Writing the struct itself gives the text "<struct:N>", and a game
++// that saves lists this way (key bindings, unlocked levels) reads back garbage on its next launch.
++static bool jsonEncodeContainer(VMContext* ctx, JsonWriter* writer, Instance* container, bool useFloatMarkers, int depth) {
++    RValue typeVal = VM_structGetVariableByVarName(ctx, container, "ObjType", -1);
++    RValue idVal = VM_structGetVariableByVarName(ctx, container, "Object", -1);
++    bool isContainer = typeVal.type != RVALUE_UNDEFINED && idVal.type != RVALUE_UNDEFINED;
++    int32_t type = isContainer ? RValue_toInt32(typeVal) : 0;
++    int32_t id = isContainer ? RValue_toInt32(idVal) : -1;
++    RValue_free(&typeVal);
++    RValue_free(&idVal);
++
++    if (type == DS_TYPE_LIST) {
++        DsList* list = dsListGet(ctx->runner, id);
++        JsonWriter_beginArray(writer);
++        if (list != nullptr) {
++            repeat(arrlen(list->items), i) jsonEncodeValue(ctx, writer, list->items[i], useFloatMarkers, depth + 1);
++        }
++        JsonWriter_endArray(writer);
++        return true;
++    }
++    if (type == DS_TYPE_MAP) {
++        DsMapEntry** mapPtr = dsMapGet(ctx->runner, id);
++        JsonWriter_beginObject(writer);
++        if (mapPtr != nullptr && *mapPtr != nullptr) {
++            repeat(shlen(*mapPtr), i) {
++                JsonWriter_key(writer, (*mapPtr)[i].key);
++                jsonEncodeValue(ctx, writer, (*mapPtr)[i].value, useFloatMarkers, depth + 1);
++            }
++        }
++        JsonWriter_endObject(writer);
++        return true;
++    }
++    return false;
++}
++
++static void jsonEncodeValue(VMContext* ctx, JsonWriter* writer, RValue val, bool useFloatMarkers, int depth) {
++    DataWin* dataWin = ctx->dataWin;
++    // The depth limit stops a map or list that contains itself from recursing forever
++    if (val.type == RVALUE_STRUCT && val.structInst != nullptr && 16 > depth) {
++        if (jsonEncodeContainer(ctx, writer, val.structInst, useFloatMarkers, depth)) return;
++    }
+     switch (val.type) {
+         case RVALUE_UNDEFINED:
+             JsonWriter_null(writer);
+@@ -19462,7 +19517,7 @@ static void jsonEncodeValue(JsonWriter* writer, RValue val, bool useFloatMarkers
+                 int32_t length = GMLArray_length1D(val.array);
+                 repeat(length, i) {
+                     RValue* slot = GMLArray_slot(val.array, i);
+-                    jsonEncodeValue(writer, slot != nullptr ? *slot : RValue_makeUndefined(), useFloatMarkers, dataWin);
++                    jsonEncodeValue(ctx, writer, slot != nullptr ? *slot : RValue_makeUndefined(), useFloatMarkers, depth + 1);
+                 }
+             }
+             JsonWriter_endArray(writer);
+@@ -19494,7 +19549,7 @@ static RValue builtin_json_encode(VMContext* ctx, RValue* args, int32_t argCount
+     if (mapPtr != nullptr && *mapPtr != nullptr) {
+         repeat(shlen(*mapPtr), i) {
+             JsonWriter_key(&writer, (*mapPtr)[i].key);
+-            jsonEncodeValue(&writer, (*mapPtr)[i].value, useFloatMarkers, ctx->dataWin);
++            jsonEncodeValue(ctx, &writer, (*mapPtr)[i].value, useFloatMarkers, 0);
+         }
+     }
+ 
+@@ -25194,6 +25249,31 @@ void VMBuiltins_registerAll(VMContext* ctx) {
  
      // Gamepad
      VM_registerBuiltin(ctx, "gamepad_get_device_count", builtin_gamepad_get_device_count);

@@ -14,7 +14,7 @@ root = pathlib.Path(sys.argv[1])
 subprocess.run(["git", "-C", str(root), "apply", "--whitespace=nowarn", str(here / "port.patch")], check=True)
 
 (root / "src/ios").mkdir(exist_ok=True)
-for name in ("main.c", "stb_impl.c", "Info.plist.in", "LaunchScreen.storyboard", "controls.h", "launcher.h", "launcher.m",
+for name in ("main.c", "stb_impl.c", "Info.plist.in", "LaunchScreen.storyboard", "controls.h", "save_repair.h", "launcher.h", "launcher.m",
              "touch_overlay.h", "touch_overlay.m", "external_display.h", "external_display.m"):
     shutil.copy(here / name, root / "src/ios" / name)
 for name in ("ios_builtins.h", "ios_csv.h", "ios_find_file.h"):

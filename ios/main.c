@@ -9,6 +9,7 @@
 #include "log.h"
 #include "controls.h"
 #include "launcher.h"
+#include "save_repair.h"
 
 ControlsConfig iosControls;
 
@@ -85,6 +86,7 @@ int main(int argc, char* argv[]) {
     snprintf(saveFolder, sizeof(saveFolder), "%s", documents);
     mkdir(saveFolder, 0755);
     startLog(saveFolder);
+    SaveRepair_run(saveFolder);
     Launcher_run(saveFolder);
 
     CommandLineArgs args = {0};
