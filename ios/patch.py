@@ -114,8 +114,35 @@ static void startLog(const char* folder) {
 """)
 patch(MAIN, "    mkdir(saveFolder, 0755);\n", "    mkdir(saveFolder, 0755);\n    startLog(saveFolder);\n")
 
-# The first crash report was an abort() inside Apple's GL driver during glDrawElements
+# Logs showed the GPU hanging on draws with shader 12, the game's palette swapper. The runner compiles fragment
+# shaders at mediump, a half float on Apple GPUs: on an 8192px texture page, adding one texel to a coordinate above
+# 0.5 changes nothing, so a palette search loop would never end (and sprites would sample the wrong texels).
 GL = "src/gl/gl_renderer.c"
+patch(GL, "    glShaderSource(shader, 1, &actualSource, nullptr);\n", r"""#ifdef PLATFORM_IOS
+    char* highpSource = safeStrdup(actualSource ? actualSource : "");
+    for (char* found = highpSource; (found = strstr(found, "mediump")) != NULL;) memcpy(found, "highp  ", 7);
+    actualSource = highpSource;
+#endif
+    glShaderSource(shader, 1, &actualSource, nullptr);
+#ifdef PLATFORM_IOS
+    free(highpSource);
+#endif
+""")
+
+# Log each texture page, and wait for its upload so the pages aren't all submitted to the GPU together
+patch(GL, """    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
+    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+""", r"""#ifdef PLATFORM_IOS
+    logInfo("Texture page %u: %dx%d\n", (unsigned) pageId, w, h);
+#endif
+    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
+    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+#ifdef PLATFORM_IOS
+    glFinish();
+#endif
+""")
+
+# For crash reports: remember the last draw, and wait on the first few game-shader draws so a hang names its cause
 patch(GL, "// ===[ Batch Flush ]===\n", r"""// ===[ Batch Flush ]===
 
 #ifdef PLATFORM_IOS
@@ -123,77 +150,25 @@ char iosLastDraw[256];
 #endif
 """)
 patch(GL, "    if (modernGl->batchType == BATCHTYPE_QUAD) {\n        glDrawElements(", r"""#ifdef PLATFORM_IOS
-    {
-        GLint fbo = 0, program = 0, viewport[4] = { 0 };
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
-        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-        glGetIntegerv(GL_VIEWPORT, viewport);
-        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        GLenum error = glGetError();
-        snprintf(iosLastDraw, sizeof(iosLastDraw), "Last draw: fbo %d status 0x%X error 0x%X program %d shader %d texture %u viewport %dx%d quads %d",
-            fbo, status, error, program, (int) gl->base.currentShader, modernGl->currentTextureId,
-            viewport[2], viewport[3], (int) modernGl->batchCount);
-        static int reported = 0;
-        if ((status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) && reported++ < 20) logWarn("%s\\n", iosLastDraw);
-    }
+    snprintf(iosLastDraw, sizeof(iosLastDraw), "Last draw: shader %d texture %u quads %d",
+        (int) gl->base.currentShader, modernGl->currentTextureId, (int) modernGl->batchCount);
 #endif
 
     if (modernGl->batchType == BATCHTYPE_QUAD) {
         glDrawElements(""")
-patch(GL, "    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);\n    glTexImage2D(",
-      """#ifdef PLATFORM_IOS
-    logInfo("Texture page %u: %dx%d, GL name %u\\n", (unsigned) pageId, w, h, gl->glTextures[pageId]);
-#endif
-    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
-    glTexImage2D(""")
-
-# The second log showed a GPU hang right after all 8 texture pages (mostly 8192x8192) were uploaded at launch:
-# load each page only when first drawn, and wait for each upload so they aren't submitted to the GPU together
-patch(MAIN, "    args.dataWinPath = dataWinPath;\n", "    args.dataWinPath = dataWinPath;\n    args.lazyTextures = true;\n")
-patch(GL, "    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);\n\n    free(pixels);\n\n    bool isPOT",
-      """    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-#ifdef PLATFORM_IOS
-    iosGpuStep("texture upload done");
-#endif
-
-    free(pixels);
-
-    bool isPOT""")
-
-# Diagnostic: still hanging with on-demand textures, so wait on the GPU after each early step.
-# The driver's error then appears in the log straight after the step that caused it.
-patch(GL, "char iosLastDraw[256];\n", r"""char iosLastDraw[256];
-
-void iosGpuStep(const char* what) {
-    static int steps = 0;
-    if (steps >= 1500) return;
-    logInfo("Step %d: %s\n", ++steps, what);
-    glFinish();
-}
-""")
 patch(GL, """        glDisableVertexAttribArray(2);
     }
 
-    modernGl->batchCount = 0;""", """        glDisableVertexAttribArray(2);
+    modernGl->batchCount = 0;""", r"""        glDisableVertexAttribArray(2);
     }
 #ifdef PLATFORM_IOS
-    iosGpuStep(iosLastDraw);
+    static int shaderDraws = 0;
+    if (gl->base.currentShader != -1 && shaderDraws < 40) {
+        logInfo("Shader draw %d: %s\n", ++shaderDraws, iosLastDraw);
+        glFinish();
+    }
 #endif
 
     modernGl->batchCount = 0;""")
-for args in ("0,\n        gl->currentPrimitive.vertexCount", "offset,\n        number"):
-    call = "    glDrawArrays(\n        mode,\n        " + args + "\n    );\n"
-    patch(GL, call, call + '#ifdef PLATFORM_IOS\n    iosGpuStep("primitive or vertex buffer draw");\n#endif\n')
-COMMON = "src/gl_common/gl_common.c"
-BLIT = "    glBlitFramebuffer(0, 0, fboWidth, fboHeight, sx, ey, ex, sy, GL_COLOR_BUFFER_BIT, GL_NEAREST);\n"
-patch(COMMON, BLIT, BLIT + '#ifdef PLATFORM_IOS\n    extern void iosGpuStep(const char* what);\n    iosGpuStep("blit to screen");\n#endif\n')
-SWAP = "        SDL_GL_SwapWindow(window);\n#endif\n}"
-patch(SDL3, SWAP, """        SDL_GL_SwapWindow(window);
-#ifdef PLATFORM_IOS
-    extern void iosGpuStep(const char* what);
-    iosGpuStep("frame shown");
-#endif
-#endif
-}""")
 
 print("patched")
