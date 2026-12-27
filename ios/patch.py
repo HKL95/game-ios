@@ -293,6 +293,24 @@ void iosNoteSprite(DataWin* dw, int32_t sprite, float x, float y, float xscale, 
 FRAGMENT = '    logInfo("GL: Compiling %s fragment shader\\n", name);\n'
 patch(GL, FRAGMENT, FRAGMENT + '#ifdef PLATFORM_IOS\n    logInfo("%s\\n", fragmentShaderSource);\n#endif\n')
 
+# Room objects take their layer's depth and visibility, as in GameMaker's own web runner. The runner skips this for
+# GameMaker 2024.14, so hidden helper objects were drawn over the screen and the player sat behind the scenery.
+patch("src/runner.c", """    if (DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0) && DataWin_isVersionOlder(runner->dataWin, 2024, 14, 0, 0)) {
+        repeat(room->layerCount, li) {
+            RoomLayer* layer = &room->layers[li];
+            if (layer->type != RoomLayerType_Instances || layer->instancesData == nullptr) continue;
+            RoomLayerInstancesData* layerData = layer->instancesData;
+""", """    if (DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0)) {
+        repeat(room->layerCount, li) {
+            RoomLayer* layer = &room->layers[li];
+            if (layer->type != RoomLayerType_Instances || layer->instancesData == nullptr) continue;
+            RoomLayerInstancesData* layerData = layer->instancesData;
+#ifdef PLATFORM_IOS
+            logInfo("Layer %s: depth %d, visible %d, %u instances\\n", layer->name, (int) layer->depth,
+                (int) layer->visible, (unsigned) layerData->instanceCount);
+#endif
+""")
+
 # SDL answers every new scene with its own delegate, which would start the game a second time on the TV
 sdl_root = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else here.parent / "deps/SDL"
 delegate = sdl_root / "src/video/uikit/SDL_uikitappdelegate.m"
