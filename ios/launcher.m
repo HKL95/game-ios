@@ -272,12 +272,15 @@ static void spin(NSTimeInterval seconds) {
     }
 }
 
+// The app's own window scene, or failing that any window scene there is
 static UIWindowScene* phoneScene(void) {
+    UIWindowScene* other = nil;
     for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
-        if ([scene isKindOfClass:UIWindowScene.class] && [scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication])
-            return (UIWindowScene*)scene;
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        if ([scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) return (UIWindowScene*)scene;
+        other = (UIWindowScene*)scene;
     }
-    return nil;
+    return other;
 }
 
 // A controller's A or menu button also starts the game, on release so the press doesn't carry into it
@@ -303,8 +306,11 @@ void Launcher_run(const char* folder) {
 
         for (int i = 0; i < 40 && !phoneScene(); i++) spin(0.05);
         UIWindowScene* scene = phoneScene();
-        UIWindow* window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
-                                 : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        if (!scene) { // waiting on a screen nobody can see would look like a hang
+            fprintf(stderr, "Launcher: no window scene, going straight to the game\n");
+            return;
+        }
+        UIWindow* window = [[UIWindow alloc] initWithWindowScene:scene];
         window.windowLevel = UIWindowLevelNormal + 2; // above SDL's launch screen
         window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         MMXLauncher* launcher = [[MMXLauncher alloc] init];
