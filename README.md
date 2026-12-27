@@ -8,4 +8,6 @@ Game data is added on your own PC:
 
     python tools/make_ipa.py MMXVN-runner.ipa "path\to\game folder" MMXVN.ipa
 
+Every file in the game folder goes in, except programs, installers and archives.
+
 Then sign and install `MMXVN.ipa` with Sideloadly or AltStore. Do not share the finished IPA.

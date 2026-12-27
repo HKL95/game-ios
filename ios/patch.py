@@ -207,6 +207,92 @@ patch("src/ios/Info.plist.in", "	<key>UIFileSharingEnabled</key>", """	<key>UIAp
 	</dict>
 	<key>UIFileSharingEnabled</key>""")
 
+# Built-ins and file handling the game needs
+for name in ("ios_csv.h", "ios_builtins.h"):
+    shutil.copy(here / name, root / "src" / name)
+shutil.copy(here / "ios_find_file.h", root / "src/ios_find_file.h")
+FILE_EXISTS = "static RValue builtin_file_exists(VMContext* ctx, RValue* args, int32_t argCount) {"
+patch(VM, FILE_EXISTS, '#include "ios_builtins.h"\n\n' + FILE_EXISTS)
+patch(VM, ANCHOR, ANCHOR + '    VM_registerBuiltin(ctx, "load_csv", builtin_load_csv);\n')
+
+FS = "src/overlay_file_system.c"
+patch(FS, "// Returns a heap-allocated full path for reads.", """#include "ios_find_file.h"
+#include "log.h"
+
+// Each missing file goes to the log once
+static void noteMissingFile(const char* path) {
+    static struct { char* key; bool value; }* seen = nullptr;
+    if (seen == nullptr) sh_new_strdup(seen);
+    if (0 > shgeti(seen, (char*) path)) {
+        shput(seen, (char*) path, true);
+        logInfo("File not found: %s\\n", path);
+    }
+}
+
+// Returns a heap-allocated full path for reads.""")
+patch(FS, """    char* bundleFull = joinPath(ofs->bundlePath, normalized);
+    free(normalized);
+    return bundleFull;
+""", """    char* bundleFull = joinPath(ofs->bundlePath, normalized);
+    if (!pathExists(bundleFull)) {
+        char* other = findIgnoringCase(ofs->savePath, normalized);
+        if (other == nullptr) other = findIgnoringCase(ofs->bundlePath, normalized);
+        if (other != nullptr) {
+            free(bundleFull);
+            bundleFull = other;
+        } else {
+            noteMissingFile(normalized);
+        }
+    }
+    free(normalized);
+    return bundleFull;
+""")
+
+# Name everything the game can call that the runner lacks as soon as it loads, not only when reached
+MAPPED = '    logInfo("VM: Initialized with %u functions mapped\\n", (uint32_t) shlen(ctx->codeIndexByName));\n'
+patch("src/vm.c", MAPPED, MAPPED + r"""#ifdef PLATFORM_IOS
+    repeat(dataWin->func.functionCount, i) {
+        if (ctx->funcCallCache[i].builtin == nullptr && 0 > ctx->funcCallCache[i].scriptCodeIndex)
+            logWarn("Missing function: %s\n", dataWin->func.functions[i].name);
+    }
+#endif
+""")
+
+# For graphics reports: each sprite's name and place the first time it is drawn, and the game's shader source
+H = "src/renderer.h"
+def note_sprite(signature_start, call):
+    text = (root / H).read_text(encoding="utf-8")
+    lines = [l for l in text.splitlines() if l.startswith(signature_start) and l.endswith("{")]
+    if len(lines) != 1:
+        sys.exit(f"{H}: expected one definition of {signature_start!r}, found {len(lines)}")
+    patch(H, lines[0] + "\n", lines[0] + f"\n#ifdef PLATFORM_IOS\n    {call}\n#endif\n")
+
+note_sprite("static inline void Renderer_drawSpriteExt(",
+            "iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, -1, -1);")
+note_sprite("static inline void Renderer_drawSpriteStretched(",
+            "iosNoteSprite(renderer->dataWin, spriteIndex, x, y, 1, 1, w, h);")
+note_sprite("static inline void Renderer_drawSpritePartExt(",
+            "iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, width, height);")
+note_sprite("static inline void Renderer_drawSpriteGeneral(",
+            "iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, width, height);")
+patch(H, '#include "instance.h"\n', '#include "instance.h"\n#ifdef PLATFORM_IOS\nvoid iosNoteSprite(DataWin* dw, int32_t sprite, float x, float y, float xscale, float yscale, float w, float h);\n#endif\n')
+patch(GL, "char iosLastDraw[256];\n", r"""char iosLastDraw[256];
+
+void iosNoteSprite(DataWin* dw, int32_t sprite, float x, float y, float xscale, float yscale, float w, float h) {
+    static uint8_t seen[8192];
+    static int logged = 0;
+    if (sprite < 0 || (uint32_t) sprite >= dw->sprt.count || sprite >= 65536 || logged >= 400) return;
+    if (seen[sprite / 8] & (1 << (sprite % 8))) return;
+    seen[sprite / 8] |= (uint8_t) (1 << (sprite % 8));
+    logged++;
+    if (w < 0) w = (float) dw->sprt.sprites[sprite].width;
+    if (h < 0) h = (float) dw->sprt.sprites[sprite].height;
+    logInfo("Sprite %s (%d) drawn at %.0f,%.0f size %.0fx%.0f\n", dw->sprt.sprites[sprite].name, (int) sprite, x, y, w * xscale, h * yscale);
+}
+""")
+FRAGMENT = '    logInfo("GL: Compiling %s fragment shader\\n", name);\n'
+patch(GL, FRAGMENT, FRAGMENT + '#ifdef PLATFORM_IOS\n    logInfo("%s\\n", fragmentShaderSource);\n#endif\n')
+
 # SDL answers every new scene with its own delegate, which would start the game a second time on the TV
 sdl_root = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else here.parent / "deps/SDL"
 delegate = sdl_root / "src/video/uikit/SDL_uikitappdelegate.m"
