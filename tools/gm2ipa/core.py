@@ -17,7 +17,7 @@ import exeicon
 DATA_NAMES = ("data.win", "game.unx", "game.droid", "game.ios")
 # Programs, installers and archives are no use on iOS. Everything else in the game folder goes in.
 SKIP = {".exe", ".dll", ".ipa", ".apk", ".zip", ".7z", ".rar", ".msi", ".pdb", ".bat", ".cmd", ".ps1", ".py",
-        ".lnk", ".url", ".log", ".dylib", ".so"}
+        ".lnk", ".url", ".log", ".dylib", ".so", ".part"}
 ICON_FILES = {"AppIcon60x60@2x.png": 120, "AppIcon60x60@3x.png": 180,
               "AppIcon76x76@2x~ipad.png": 152, "AppIcon83.5x83.5@2x~ipad.png": 167}
 INPUT_CHOICES = ("auto", "gamepad", "keyboard")
@@ -78,8 +78,10 @@ def _read(data):
     def number(offset):
         return struct.unpack_from("<I", data, offset)[0]
 
+    strings, strings_size = chunks.get("STRG", (0, 0))
+
     def text(offset):
-        if not 0 < offset < len(data):
+        if not strings <= offset < strings + strings_size:  # every name is in the string chunk
             return ""
         end = data.find(b"\0", offset, offset + 4096)
         return data[offset:end].decode("utf-8", "replace") if end > offset else ""
@@ -92,12 +94,13 @@ def _read(data):
         count = min(number(start), chunks[chunk][1] // 4)
         return {text(number(number(start + 4 + 4 * i))) for i in range(count)}
 
-    if "GEN8" not in chunks:
-        raise ConvertError("data.win is damaged: it has no header")
-    header, header_size = chunks["GEN8"]
+    header, header_size = chunks.get("GEN8", (0, 0))
+    if header_size < 40 or header + header_size > len(data):
+        raise ConvertError("data.win is damaged or incomplete: copy the game again")
     wad = data[header + 1]
     title = ""
-    for offset in (100, 40, 4):  # display name, project name, file name
+    # display name (GameMaker: Studio 1.1 and later), project name, file name
+    for offset in ((100,) if wad >= 10 else ()) + (40, 4):
         if offset + 4 <= header_size:
             title = text(number(header + offset)).strip()
             if title.isprintable() and title:
