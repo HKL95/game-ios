@@ -179,5 +179,13 @@ void TouchOverlay_setVisible(bool visible) {
     g_overlay.hidden = !visible;
 }
 
+void TouchOverlay_attach(void* uiView) {
+    if (!g_overlay) return;
+    [g_overlay releaseAll];
+    UIView* host = (__bridge UIView*)uiView;
+    g_overlay.frame = host.bounds;
+    [host addSubview:g_overlay];
+}
+
 // Only quick save/load used messages, and this game doesn't have them
 void TouchOverlay_showMessage(const char* message) { (void)message; }

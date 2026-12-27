@@ -171,4 +171,54 @@ patch(GL, """        glDisableVertexAttribArray(2);
 
     modernGl->batchCount = 0;""")
 
+# External display: a full-screen picture on a TV or monitor instead of a mirror of the phone
+for name in ("external_display.h", "external_display.m"):
+    shutil.copy(here / name, root / "src/ios" / name)
+patch("CMakeLists.txt", "target_sources(butterscotch PRIVATE src/ios/touch_overlay.m)",
+      "target_sources(butterscotch PRIVATE src/ios/touch_overlay.m src/ios/external_display.m)")
+patch(SDL3, "#ifdef PLATFORM_IOS\nstatic bool virtualHeld[GP_BUTTON_COUNT];",
+      '#ifdef PLATFORM_IOS\n#include "external_display.h"\nstatic bool virtualHeld[GP_BUTTON_COUNT];')
+patch(SDL3, """        platformOverlayButton
+    );
+""", """        platformOverlayButton
+    );
+    ExternalDisplay_install(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL));
+""")
+patch(SDL3, "    SDL_GetWindowSizeInPixels(window, &fbWidth, &fbHeight);\n#endif\n    *outW = fbWidth;",
+      "    if (!ExternalDisplay_drawableSize(&fbWidth, &fbHeight))\n        SDL_GetWindowSizeInPixels(window, &fbWidth, &fbHeight);\n#endif\n    *outW = fbWidth;")
+# With the game on the TV, the phone's window has the focus: don't let the game think it was switched away from
+patch(SDL3, "static bool platformGetWindowFocus(void) {\n", "static bool platformGetWindowFocus(void) {\n#ifdef PLATFORM_IOS\n    return true; // backgrounding is handled separately, by blocking\n#endif\n")
+patch("src/ios/Info.plist.in", "	<key>UIFileSharingEnabled</key>", """	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>TV</string>
+					<key>UISceneDelegateClassName</key>
+					<string>MMXExternalSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<key>UIFileSharingEnabled</key>""")
+
+# SDL answers every new scene with its own delegate, which would start the game a second time on the TV
+sdl_root = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else here.parent / "deps/SDL"
+delegate = sdl_root / "src/video/uikit/SDL_uikitappdelegate.m"
+text = delegate.read_text(encoding="utf-8")
+anchor = "    config.delegateClass = [SDLUIKitSceneDelegate class];\n"
+if text.count(anchor) != 1:
+    sys.exit("SDL app delegate: expected exactly one scene delegate assignment")
+delegate.write_text(text.replace(anchor, anchor + """    if (@available(iOS 16.0, *)) {
+        if ([connectingSceneSession.role isEqualToString:UIWindowSceneSessionRoleExternalDisplayNonInteractive]) {
+            config.delegateClass = NSClassFromString(@"MMXExternalSceneDelegate");
+        }
+    }
+"""), encoding="utf-8")
+
 print("patched")

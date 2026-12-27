@@ -12,6 +12,9 @@ void TouchOverlay_install(void* uiWindow, TouchOverlayButtonCallback onButton);
 // Hides the overlay (releasing held buttons) while a physical controller is connected.
 void TouchOverlay_setVisible(bool visible);
 
+// Moves the overlay into another view (the phone's screen while the game is on an external display).
+void TouchOverlay_attach(void* uiView);
+
 void TouchOverlay_showMessage(const char* message);
 
 #endif
