@@ -1,18 +1,21 @@
 #import <UIKit/UIKit.h>
 #include <math.h>
 
+#include "controls.h"
 #include "touch_overlay.h"
 
-// Gamepad slot indices used by runner_gamepad.c
-enum { PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_LT, PAD_RT, PAD_SELECT, PAD_START,
-       PAD_UP = 12, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_COUNT = 17 };
-
 // The face buttons come first and are round; the rest are small pills
-static const int BUTTONS[] = { PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_LT, PAD_RT, PAD_SELECT, PAD_START };
+static const int BUTTONS[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB, BUTTON_RB, BUTTON_LT, BUTTON_RT,
+                              BUTTON_SELECT, BUTTON_START };
 #define BUTTON_TOTAL 10
 #define FACE_TOTAL 4
 
 static TouchOverlayButtonCallback g_onButton;
+
+// The strength setting scales how solid everything is drawn
+static UIColor* ink(CGFloat white, CGFloat alpha) {
+    return [UIColor colorWithWhite:white alpha:MIN(1.0, alpha * iosControls.touchOpacity)];
+}
 
 @interface BSTouchOverlayView : UIView
 @end
@@ -27,7 +30,7 @@ static TouchOverlayButtonCallback g_onButton;
     CATextLayer* _labels[BUTTON_TOTAL];
     UITouch* _padTouch; // the finger steering the D-pad
     UIImpactFeedbackGenerator* _haptic;
-    bool _held[PAD_COUNT];
+    bool _held[CONTROLS_BUTTONS];
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -42,15 +45,20 @@ static TouchOverlayButtonCallback g_onButton;
             _arms[i] = [self makeShapeLayer:0.0];
             _arms[i].fillColor = UIColor.clearColor.CGColor;
         }
+        // A call, a notification or the app switcher can swallow the "finger lifted" event: let go of everything
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(releaseAll)
+                                                   name:UIApplicationWillResignActiveNotification
+                                                 object:nil];
         NSArray<NSString*>* names = @[@"A", @"B", @"X", @"Y", @"LB", @"RB", @"LT", @"RT", @"SELECT", @"START"];
         NSArray<UIColor*>* tints = @[UIColor.systemGreenColor, UIColor.systemRedColor, UIColor.systemBlueColor, UIColor.systemYellowColor];
         for (int i = 0; i < BUTTON_TOTAL; i++) {
             _layers[i] = [self makeShapeLayer:(i < FACE_TOTAL ? 0.3 : 0.22)];
-            if (i < FACE_TOTAL) _layers[i].strokeColor = [tints[i] colorWithAlphaComponent:0.6].CGColor;
+            if (i < FACE_TOTAL) _layers[i].strokeColor = [tints[i] colorWithAlphaComponent:MIN(1.0, 0.6 * iosControls.touchOpacity)].CGColor;
             CATextLayer* label = [CATextLayer layer];
             label.string = names[i];
             label.alignmentMode = kCAAlignmentCenter;
-            label.foregroundColor = [UIColor colorWithWhite:1.0 alpha:(i < FACE_TOTAL ? 0.7 : 0.5)].CGColor;
+            label.foregroundColor = ink(1.0, i < FACE_TOTAL ? 0.7 : 0.5).CGColor;
             label.contentsScale = UIScreen.mainScreen.scale;
             [self.layer addSublayer:label];
             _labels[i] = label;
@@ -61,8 +69,8 @@ static TouchOverlayButtonCallback g_onButton;
 
 - (CAShapeLayer*)makeShapeLayer:(CGFloat)strokeAlpha {
     CAShapeLayer* layer = [CAShapeLayer layer];
-    layer.strokeColor = [UIColor colorWithWhite:1.0 alpha:strokeAlpha].CGColor;
-    layer.fillColor = [UIColor colorWithWhite:0.0 alpha:0.18].CGColor;
+    layer.strokeColor = ink(1.0, strokeAlpha).CGColor;
+    layer.fillColor = ink(0.0, 0.18).CGColor;
     layer.lineWidth = 2.0;
     [self.layer addSublayer:layer];
     return layer;
@@ -74,7 +82,7 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
     UIEdgeInsets insets = self.safeAreaInsets;
-    CGFloat unit = MIN(MIN(width, height), 480.0); // thumbs don't grow with the screen
+    CGFloat unit = MIN(MIN(width, height), 480.0) * iosControls.touchSize; // thumbs don't grow with the screen
     // Sit close to the edges, in the black bars where there are any, while staying clear of the Dynamic Island
     CGFloat side = MIN(MAX(insets.left, insets.right), 50.0) + 6.0;
     CGFloat bottom = height - MAX(insets.bottom, 8.0);
@@ -151,7 +159,7 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
     CGFloat dist = hypot(dx, dy);
     // A thumb that wanders off drags the pad along, so turning back answers at once
     CGFloat reach = _padRadius * 1.15;
-    if (dist > reach) {
+    if (iosControls.floatingPad && dist > reach) {
         _padCenter.x += dx * (dist - reach) / dist;
         _padCenter.y += dy * (dist - reach) / dist;
         dx = p.x - _padCenter.x;
@@ -161,10 +169,10 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
     if (hypot(dx, dy) < _padRadius * 0.18) return;
     CGFloat angle = atan2(dy, dx);
     // Left and right are generous; up and down need a more deliberate push, so running doesn't aim or crouch by accident
-    if (fabs(angle) < M_PI * 3.0 / 8.0) pressed[PAD_RIGHT] = true;
-    if (fabs(angle) > M_PI * 5.0 / 8.0) pressed[PAD_LEFT] = true;
-    if (fabs(angle + M_PI_2) < M_PI_4) pressed[PAD_UP] = true;
-    if (fabs(angle - M_PI_2) < M_PI_4) pressed[PAD_DOWN] = true;
+    if (fabs(angle) < M_PI * 3.0 / 8.0) pressed[BUTTON_RIGHT] = true;
+    if (fabs(angle) > M_PI * 5.0 / 8.0) pressed[BUTTON_LEFT] = true;
+    if (fabs(angle + M_PI_2) < M_PI_4) pressed[BUTTON_UP] = true;
+    if (fabs(angle - M_PI_2) < M_PI_4) pressed[BUTTON_DOWN] = true;
 }
 
 - (void)press:(CGPoint)p into:(bool*)pressed {
@@ -191,29 +199,29 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
 
 - (void)apply:(const bool*)pressed {
     bool newPress = false;
-    for (int b = 0; b < PAD_COUNT; b++) {
+    for (int b = 0; b < CONTROLS_BUTTONS; b++) {
         if (pressed[b] == _held[b]) continue;
         _held[b] = pressed[b];
         if (pressed[b]) newPress = true;
         if (g_onButton) g_onButton(b, pressed[b]);
     }
-    if (newPress) {
+    if (newPress && iosControls.haptics) {
         [_haptic impactOccurred];
         [_haptic prepare];
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    CGColorRef idle = [UIColor colorWithWhite:0.0 alpha:0.18].CGColor;
-    CGColorRef active = [UIColor colorWithWhite:1.0 alpha:0.45].CGColor;
+    CGColorRef idle = ink(0.0, 0.18).CGColor;
+    CGColorRef active = ink(1.0, 0.45).CGColor;
     for (int i = 0; i < BUTTON_TOTAL; i++) _layers[i].fillColor = _held[BUTTONS[i]] ? active : idle;
-    const int directions[] = { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT };
+    const int directions[] = { BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT };
     for (int i = 0; i < 4; i++) _arms[i].fillColor = _held[directions[i]] ? active : UIColor.clearColor.CGColor;
     [CATransaction commit];
 }
 
 // Rebuilds the state from every finger on screen, so sliding between buttons just works
 - (void)refresh:(UIEvent*)event {
-    bool pressed[PAD_COUNT] = {0};
+    bool pressed[CONTROLS_BUTTONS] = {0};
     for (UITouch* touch in [event touchesForView:self]) {
         if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) continue;
         CGPoint p = [touch locationInView:self];
@@ -230,7 +238,7 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
 }
 
 - (void)releaseAll {
-    bool pressed[PAD_COUNT] = {0};
+    bool pressed[CONTROLS_BUTTONS] = {0};
     [self releasePad];
     [self apply:pressed];
 }
@@ -241,7 +249,8 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
         if (_padTouch || ![self isPadStart:p]) continue;
         _padTouch = touch;
         // On the drawn pad, the direction counts straight away; elsewhere the pad comes to the thumb
-        _padCenter = hypot(p.x - _padHome.x, p.y - _padHome.y) <= _padRadius * 1.1 ? _padHome : p;
+        bool stays = !iosControls.floatingPad || hypot(p.x - _padHome.x, p.y - _padHome.y) <= _padRadius * 1.1;
+        _padCenter = stays ? _padHome : p;
         [self drawPad];
     }
     [self refresh:event];

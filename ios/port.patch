@@ -1,0 +1,728 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 05f006a..3d5fa51 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,9 +27,19 @@ elseif(PLATFORM STREQUAL "switch")
+ 
+ elseif(PLATFORM STREQUAL "webos")
+     set(BACKEND "sdl2")
++elseif(PLATFORM STREQUAL "ios")
++    set(CMAKE_SYSTEM_NAME iOS)
++    set(CMAKE_OSX_DEPLOYMENT_TARGET "16.0" CACHE STRING "Minimum iOS version")
++    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
++    set(BACKEND "sdl3")
++    set(VIDEO_BACKEND "none" CACHE STRING "Video playback backend (ffmpeg or none)" FORCE)
++    set(ENABLE_LEGACY_GL OFF CACHE BOOL "Enable the legacy OpenGL renderer" FORCE)
+ endif()
+ 
+ project(butterscotch C)
++if(PLATFORM STREQUAL "ios")
++    enable_language(OBJC)
++endif()
+ 
+ if (PLATFORM STREQUAL "vita")
+     include("${VITASDK}/share/vita.cmake" REQUIRED)
+@@ -414,7 +424,7 @@ if(ENABLE_VM_EXCEPTIONS_LOGS)
+     add_compile_definitions(ENABLE_VM_EXCEPTIONS_LOGS)
+ endif()
+ 
+-if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "switch" OR PLATFORM STREQUAL "webos" OR PLATFORM STREQUAL "web")
++if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "switch" OR PLATFORM STREQUAL "webos" OR PLATFORM STREQUAL "web" OR PLATFORM STREQUAL "ios")
+     if(PLATFORM STREQUAL "webos")
+         set(VM_GML_PROFILER_DEFAULT OFF)
+         set(VM_TRACING_DEFAULT OFF)
+@@ -444,6 +454,17 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+     elseif(PLATFORM STREQUAL "web")
+         add_compile_definitions(PLATFORM_WEB)
+         target_sources(butterscotch PRIVATE src/cli/args.c)
++    elseif(PLATFORM STREQUAL "ios")
++        add_compile_definitions(PLATFORM_IOS)
++        target_sources(butterscotch PRIVATE src/ios/touch_overlay.m src/ios/external_display.m src/ios/launcher.m)
++        target_compile_options(butterscotch PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
++        # miniaudio's CoreAudio backend uses AVAudioSession on iOS, so it has to be built as Objective-C
++        set_source_files_properties(src/audio/miniaudio/ma_audio_system.c PROPERTIES LANGUAGE OBJC)
++
++        set(VM_GML_PROFILER_DEFAULT OFF)
++        set(VM_TRACING_DEFAULT OFF)
++        set(VM_OPCODE_PROFILER_DEFAULT OFF)
++        set(VM_STUB_LOGS_DEFAULT OFF)
+     else()
+         set(VM_GML_PROFILER_DEFAULT ON)
+         set(VM_TRACING_DEFAULT ON)
+@@ -576,6 +597,21 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+         target_include_directories(butterscotch PRIVATE ${SDL2_INCLUDE_DIRS})
+         target_link_directories(butterscotch PRIVATE ${SDL2_LIBRARY_DIRS})
+         set(BACKEND_LIBRARIES ${SDL2_LIBRARIES})
++    elseif(BACKEND STREQUAL "sdl3" AND PLATFORM STREQUAL "ios")
++        add_compile_definitions(USE_SDL3)
++
++        # Build SDL3 from source as a static library, there are no prebuilt iOS packages to pkg-config against
++        set(SDL3_SOURCE_DIR "${CMAKE_SOURCE_DIR}/../deps/SDL" CACHE PATH "Path to the SDL3 source tree")
++        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
++        set(SDL_STATIC ON CACHE BOOL "" FORCE)
++        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
++        add_subdirectory(${SDL3_SOURCE_DIR} ${CMAKE_BINARY_DIR}/SDL3 EXCLUDE_FROM_ALL)
++        # SDL needs precise float semantics (#pragma STDC FENV_ACCESS), undo the project-wide -ffast-math
++        target_compile_options(SDL3-static PRIVATE -fno-fast-math)
++        set(BACKEND_LIBRARIES SDL3::SDL3-static
++            "-framework UIKit" "-framework Foundation" "-framework QuartzCore" "-framework OpenGLES"
++            "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreAudio"
++            "-framework GameController" "-framework CoreHaptics" "-framework CoreMotion")
+     elseif(BACKEND STREQUAL "sdl3")
+         add_compile_definitions(USE_SDL3)
+ 
+@@ -665,6 +701,50 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+         else()
+             nx_create_nro(butterscotch NACP Butterscotch.nacp)
+         endif()
++    elseif (PLATFORM STREQUAL "ios")
++        # Game files (data.win + external music) are copied from GAME_DIR into the root of the app bundle
++        set(GAME_DIR "" CACHE PATH "Folder containing the game's data.win and .ogg files")
++        if(GAME_DIR STREQUAL "" OR NOT EXISTS "${GAME_DIR}/data.win")
++            message(FATAL_ERROR "Set GAME_DIR to a folder containing data.win")
++        endif()
++        set(IOS_BUNDLE_ID "com.example.butterscotch" CACHE STRING "Bundle identifier")
++        set(IOS_APP_NAME "Butterscotch" CACHE STRING "Name shown on the home screen")
++        set(IOS_DEVELOPMENT_TEAM "" CACHE STRING "Apple development team ID used for signing")
++
++        set_target_properties(butterscotch PROPERTIES
++            MACOSX_BUNDLE TRUE
++            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/src/ios/Info.plist.in"
++            MACOSX_BUNDLE_GUI_IDENTIFIER "${IOS_BUNDLE_ID}"
++            MACOSX_BUNDLE_BUNDLE_NAME "${IOS_APP_NAME}"
++            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${IOS_BUNDLE_ID}"
++            XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
++            XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
++            XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${IOS_DEVELOPMENT_TEAM}"
++            XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
++        )
++
++        file(GLOB GAME_MUSIC "${GAME_DIR}/*.ogg")
++        set(GAME_FILES "${GAME_DIR}/data.win" ${GAME_MUSIC})
++        foreach(f IN ITEMS audiogroup1.dat audiogroup2.dat audiogroup3.dat options.ini)
++            if(EXISTS "${GAME_DIR}/${f}")
++                list(APPEND GAME_FILES "${GAME_DIR}/${f}")
++            endif()
++        endforeach()
++        target_sources(butterscotch PRIVATE ${GAME_FILES} src/ios/LaunchScreen.storyboard)
++        set_source_files_properties(${GAME_FILES} src/ios/LaunchScreen.storyboard PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
++
++        # Optional 1024x1024 app icon, wrapped into an asset catalog in the build dir (kept out of the source tree since it's usually a game asset)
++        set(IOS_ICON "" CACHE FILEPATH "1024x1024 PNG used as the app icon")
++        if(NOT IOS_ICON STREQUAL "")
++            set(ICON_CATALOG "${CMAKE_BINARY_DIR}/Assets.xcassets")
++            configure_file("${IOS_ICON}" "${ICON_CATALOG}/AppIcon.appiconset/AppIcon.png" COPYONLY)
++            file(WRITE "${ICON_CATALOG}/Contents.json" "{\"info\":{\"version\":1,\"author\":\"xcode\"}}\n")
++            file(WRITE "${ICON_CATALOG}/AppIcon.appiconset/Contents.json"
++                "{\"images\":[{\"filename\":\"AppIcon.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}],\"info\":{\"version\":1,\"author\":\"xcode\"}}\n")
++            target_sources(butterscotch PRIVATE "${ICON_CATALOG}")
++            set_source_files_properties("${ICON_CATALOG}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
++            set_target_properties(butterscotch PROPERTIES XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon")
++        endif()
+     elseif (PLATFORM STREQUAL "web")
+         set_target_properties(butterscotch PROPERTIES SUFFIX ".mjs")
+ 
+@@ -713,12 +793,14 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+         target_link_options(butterscotch PRIVATE -fsanitize=address)
+     endif()
+ 
+-    #gamecontrollerdb
+-    add_custom_command(TARGET butterscotch POST_BUILD
+-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+-            ${CMAKE_SOURCE_DIR}/vendor/gamecontrollerdb.txt
+-            $<TARGET_FILE_DIR:butterscotch>/gamecontrollerdb.txt
+-    )
++    #gamecontrollerdb (iOS gets controller mappings from GameController.framework, and writing into a signed bundle breaks it)
++    if(NOT PLATFORM STREQUAL "ios")
++        add_custom_command(TARGET butterscotch POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different
++                ${CMAKE_SOURCE_DIR}/vendor/gamecontrollerdb.txt
++                $<TARGET_FILE_DIR:butterscotch>/gamecontrollerdb.txt
++        )
++    endif()
+ elseif(PLATFORM STREQUAL "android")
+     if (NOT ENABLE_MODERN_GL)
+         message(FATAL_ERROR "Android requires modern gl!")
+diff --git a/src/audio/miniaudio/ma_audio_system.c b/src/audio/miniaudio/ma_audio_system.c
+index 63d53f8..93e9227 100644
+--- a/src/audio/miniaudio/ma_audio_system.c
++++ b/src/audio/miniaudio/ma_audio_system.c
+@@ -132,7 +132,20 @@ static void maInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem)
+     deviceConfig.periodSizeInMilliseconds = 10;
+     deviceConfig.dataCallback = ma_engine_data_callback_internal;
+     deviceConfig.pUserData    = &ma->engine;
+-    ma_result deviceResult = ma_device_init(NULL, &deviceConfig, &ma->device);
++    ma_context* context = NULL;
++#ifdef PLATFORM_IOS
++    // miniaudio defaults to the PlayAndRecord session category on iOS, which is meant for apps using the microphone.
++    // SoloAmbient is the regular game category: silences other apps' audio and respects the silent switch.
++    static ma_context iosContext;
++    static bool iosContextInitialized = false;
++    if (!iosContextInitialized) {
++        ma_context_config contextConfig = ma_context_config_init();
++        contextConfig.coreaudio.sessionCategory = ma_ios_session_category_solo_ambient;
++        iosContextInitialized = ma_context_init(NULL, 0, &contextConfig, &iosContext) == MA_SUCCESS;
++    }
++    if (iosContextInitialized) context = &iosContext;
++#endif
++    ma_result deviceResult = ma_device_init(context, &deviceConfig, &ma->device);
+     if (deviceResult != MA_SUCCESS) {
+         logError("Audio: Failed to initialize playback device (error %d)\n", deviceResult);
+         return;
+diff --git a/src/backends/sdl3.c b/src/backends/sdl3.c
+index 616e247..bd2d534 100644
+--- a/src/backends/sdl3.c
++++ b/src/backends/sdl3.c
+@@ -10,6 +10,11 @@
+ #include <ctype.h>
+ #include <stdbool.h>
+ #include "runner_mouse.h"
++#ifdef PLATFORM_IOS
++#include "touch_overlay.h"
++#include "controls.h"
++#include <math.h>
++#endif
+ 
+ static Runner *g_runner;
+ static int32_t fbWidth, fbHeight;
+@@ -17,6 +22,34 @@ static SDL_Surface* scr;
+ static SDL_Window *window;
+ static SDL_Gamepad* openControllers[MAX_GAMEPADS];
+ 
++#ifdef PLATFORM_IOS
++#ifdef PLATFORM_IOS
++#include "external_display.h"
++static bool virtualHeld[GP_BUTTON_COUNT];
++static bool virtualTapped[GP_BUTTON_COUNT]; // keeps taps shorter than one frame
++
++static void platformOverlayButton(int button, bool down) {
++    virtualHeld[button] = down;
++    if (down) virtualTapped[button] = true;
++}
++#endif
++
++static void platformOverlayKeyDown(int32_t gmlKey) {
++    if (InputRecording_isPlaybackActive(globalInputRecording)) return;
++    RunnerKeyboard_onKeyDown(g_runner->keyboard, gmlKey);
++}
++
++static void platformOverlayKeyUp(int32_t gmlKey) {
++    if (InputRecording_isPlaybackActive(globalInputRecording)) return;
++    RunnerKeyboard_onKeyUp(g_runner->keyboard, gmlKey);
++}
++
++static void glFinishProc(void) {
++    void (*finish)(void) = (void (*)(void))SDL_GL_GetProcAddress("glFinish");
++    if (finish) finish();
++}
++#endif
++
+ static const int SDL_TO_GML_BUTTON[SDL_GAMEPAD_BUTTON_COUNT] = {
+     [SDL_GAMEPAD_BUTTON_SOUTH]          = 0,
+     [SDL_GAMEPAD_BUTTON_EAST]           = 1,
+@@ -69,6 +102,12 @@ static SDL_Window *tryOpenWindow(int reqW, int reqH, const char* title, Uint32 f
+         SDL_Window *newWindow;
+         int contextFlags = 0;
+ 
++#ifdef PLATFORM_IOS
++        // iOS only has GLES 3.0 (and 2.0), skip everything else instead of creating and destroying windows for each
++        if (!GLCommon_versions[i].gles || GLCommon_versions[i].major > 3 || (GLCommon_versions[i].major == 3 && GLCommon_versions[i].minor > 0))
++            continue;
++#endif
++
+         SDL_GL_ResetAttributes();
+ #ifndef NDEBUG
+         contextFlags |= SDL_GL_CONTEXT_DEBUG_FLAG;
+@@ -117,6 +156,11 @@ void platformSetWindowTitle(const char* title) {
+ 
+ bool platformGetWindowSize(int32_t* outW, int32_t* outH) {
+     if (!outW || !outH) return false;
++#ifdef PLATFORM_IOS
++    // The GL drawable is in pixels, not points
++    if (!ExternalDisplay_drawableSize(&fbWidth, &fbHeight))
++        SDL_GetWindowSizeInPixels(window, &fbWidth, &fbHeight);
++#endif
+     *outW = fbWidth;
+     *outH = fbHeight;
+     return true;
+@@ -128,6 +172,11 @@ bool platformGetScaledWindowSize(int32_t* outW, int32_t* outH) {
+ 
+ void platformSetWindowSize(int32_t width, int32_t height) {
+     if (width <= 0 || height <= 0) return;
++#ifdef PLATFORM_IOS
++    // Always fullscreen, the renderer letterboxes the game into the screen
++    (void)width; (void)height;
++    return;
++#endif
+     fbWidth = width;
+     fbHeight = height;
+     SDL_SetWindowSize(window, width, height);
+@@ -153,6 +202,9 @@ void platformGetMousePos(double *xPos, double *yPos) {
+ }
+ 
+ static bool platformGetWindowFocus(void) {
++#ifdef PLATFORM_IOS
++    return true; // backgrounding is handled separately, by blocking
++#endif
+     return SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS;
+ }
+ 
+@@ -176,6 +228,9 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
+     }
+ 
+     Uint32 flags = (gfx == SOFTWARE ? 0 : SDL_WINDOW_OPENGL) | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE);
++#ifdef PLATFORM_IOS
++    flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY;
++#endif
+     fbWidth = reqW;
+     fbHeight = reqH;
+ 
+@@ -209,10 +264,101 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
+         scr = SDL_GetWindowSurface(window);
+ 
+     platformSetWindowFullscreen(fullscreen);
++#ifdef PLATFORM_IOS
++    SDL_GetWindowSizeInPixels(window, &fbWidth, &fbHeight);
++    TouchOverlay_install(
++        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL),
++        platformOverlayButton
++    );
++    ExternalDisplay_install(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL));
++#endif
+ 
+     return true;
+ }
+ 
++#ifdef PLATFORM_IOS
++// SDL renders into its own framebuffer object on iOS, there's no "framebuffer 0"
++uint32_t platformGetHostFramebuffer(void) {
++    return (uint32_t)SDL_GetNumberProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_UIKIT_OPENGL_FRAMEBUFFER_NUMBER, 0);
++}
++
++// The game gets one gamepad, on slot 0: every controller and the on-screen buttons together, remapped as env.txt says.
++// One pad means nothing can be counted twice, and nothing depends on which slot a reconnected controller lands in.
++static void combinePads(RunnerGamepadState* pads) {
++    static ControlsStick stick;
++    static int lastPhysical = -1;
++    static unsigned lastInput = 0;
++    static int inputLines = 0;
++    bool held[GP_BUTTON_COUNT] = {0}, out[GP_BUTTON_COUNT];
++    float axes[GP_AXIS_COUNT] = {0};
++    int physical = 0;
++    GamepadSlot* pad = &pads->slots[0];
++
++    for (int i = 0; i < MAX_GAMEPADS; i++) {
++        GamepadSlot* slot = &pads->slots[i];
++        if (!slot->connected) continue; // set only for real controllers by the loop above
++        if (physical++ == 0 && slot != pad) {
++            memcpy(pad->description, slot->description, sizeof(pad->description));
++            memcpy(pad->guid, slot->guid, sizeof(pad->guid));
++        }
++        for (int btn = 0; btn < GP_BUTTON_COUNT; btn++) held[btn] |= slot->buttonDown[btn];
++        for (int axis = 0; axis < GP_AXIS_COUNT; axis++)
++            if (fabsf(slot->axisValue[axis]) > fabsf(axes[axis])) axes[axis] = slot->axisValue[axis];
++    }
++    if (physical == 0) snprintf(pad->description, sizeof(pad->description), "Xbox 360 Controller");
++    if (physical != lastPhysical) {
++        logInfo("Controllers: %d%s%s\n", physical, physical ? ", " : "", physical ? pad->description : "");
++        lastPhysical = physical;
++    }
++
++    TouchOverlay_setVisible(iosControls.touchMode == TOUCH_ALWAYS || (iosControls.touchMode == TOUCH_AUTO && !physical));
++    for (int btn = 0; btn < GP_BUTTON_COUNT; btn++) {
++        held[btn] |= virtualHeld[btn] || virtualTapped[btn];
++        virtualTapped[btn] = false;
++    }
++    Controls_apply(&iosControls, held, axes, &stick, out);
++
++    unsigned input = 0;
++    pad->connected = true;
++    pad->jid = 0;
++    for (int btn = 0; btn < GP_BUTTON_COUNT; btn++) {
++        // buttonDownPrev was copied from last frame's combined state by the loop above
++        pad->buttonDown[btn] = out[btn];
++        pad->buttonValue[btn] = out[btn] ? 1.0f : 0.0f;
++        pad->buttonPressed[btn] = out[btn] && !pad->buttonDownPrev[btn];
++        pad->buttonReleased[btn] = !out[btn] && pad->buttonDownPrev[btn];
++        if (out[btn]) input |= 1u << btn;
++    }
++    memcpy(pad->axisValue, axes, sizeof(pad->axisValue));
++    for (int i = 1; i < MAX_GAMEPADS; i++) {
++        GamepadSlot* slot = &pads->slots[i];
++        slot->connected = false;
++        memset(slot->buttonDown, 0, sizeof(slot->buttonDown));
++        memset(slot->buttonPressed, 0, sizeof(slot->buttonPressed));
++        memset(slot->buttonReleased, 0, sizeof(slot->buttonReleased));
++    }
++    pads->connectedCount = 1;
++
++    // What reached the game, for telling a stuck button apart from a game problem
++    if (input != lastInput && inputLines < 600) {
++        char names[160] = "";
++        for (int btn = 0; btn < GP_BUTTON_COUNT; btn++)
++            if (input & (1u << btn)) snprintf(names + strlen(names), sizeof(names) - strlen(names), " %s", CONTROLS_NAMES[btn]);
++        logInfo("Input %d:%s\n", ++inputLines, input ? names : " (nothing)");
++        lastInput = input;
++    }
++}
++
++// Blocks while the app is in the background, iOS kills apps that issue GL calls while backgrounded
++static void waitUntilForeground(void) {
++    glFinishProc();
++    SDL_Event e;
++    while (SDL_WaitEvent(&e)) {
++        if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) break;
++    }
++}
++#endif
++
+ void platformExit(void) {
+     SDL_Quit();
+ }
+@@ -455,7 +601,10 @@ bool platformHandleEvents(void) {
+                 break;
+             case SDL_EVENT_GAMEPAD_ADDED: {
+                 int device_index = e.cdevice.which;
+-                for (int i = 0; i < MAX_GAMEPADS; i++) {
++                bool alreadyOpen = false;
++                for (int i = 0; i < MAX_GAMEPADS; i++)
++                    if (openControllers[i] && SDL_GetGamepadID(openControllers[i]) == (SDL_JoystickID) device_index) alreadyOpen = true;
++                for (int i = 0; !alreadyOpen && i < MAX_GAMEPADS; i++) {
+                     if (openControllers[i] == NULL) {
+                         openControllers[i] = SDL_OpenGamepad(device_index);
+                         break;
+@@ -480,6 +629,13 @@ bool platformHandleEvents(void) {
+             case SDL_EVENT_QUIT:
+                 should_exit = true;
+                 break;
++#ifdef PLATFORM_IOS
++            case SDL_EVENT_WILL_ENTER_BACKGROUND:
++                waitUntilForeground();
++                memset(virtualHeld, 0, sizeof(virtualHeld));
++                memset(virtualTapped, 0, sizeof(virtualTapped));
++                break;
++#endif
+             default:
+                 break;
+         }
+@@ -535,6 +691,11 @@ bool platformHandleEvents(void) {
+         }
+     }
+ 
++#ifdef PLATFORM_IOS
++    // A controller replaces the on-screen controls
++    combinePads(g_runner->gamepads);
++#endif
++
+     return should_exit;
+ }
+ 
+diff --git a/src/gl/gl_renderer.c b/src/gl/gl_renderer.c
+index 7d559d6..1dc1981 100644
+--- a/src/gl/gl_renderer.c
++++ b/src/gl/gl_renderer.c
+@@ -265,7 +265,15 @@ static GLuint compileShader(GLenum type, const char* source, bool* ok) {
+     const char* actualSource = source;
+     #endif
+     GLuint shader = glCreateShader(type);
++#ifdef PLATFORM_IOS
++    char* highpSource = safeStrdup(actualSource ? actualSource : "");
++    for (char* found = highpSource; (found = strstr(found, "mediump")) != NULL;) memcpy(found, "highp  ", 7);
++    actualSource = highpSource;
++#endif
+     glShaderSource(shader, 1, &actualSource, nullptr);
++#ifdef PLATFORM_IOS
++    free(highpSource);
++#endif
+     glCompileShader(shader);
+ 
+     GLint success;
+@@ -321,6 +329,22 @@ static GLShaderUniform* getShaderUniform(GMLShader* shader, const char* name, GL
+ 
+ // ===[ Batch Flush ]===
+ 
++#ifdef PLATFORM_IOS
++char iosLastDraw[256];
++
++void iosNoteSprite(DataWin* dw, int32_t sprite, float x, float y, float xscale, float yscale, float w, float h) {
++    static uint8_t seen[8192];
++    static int logged = 0;
++    if (sprite < 0 || (uint32_t) sprite >= dw->sprt.count || sprite >= 65536 || logged >= 400) return;
++    if (seen[sprite / 8] & (1 << (sprite % 8))) return;
++    seen[sprite / 8] |= (uint8_t) (1 << (sprite % 8));
++    logged++;
++    if (w < 0) w = (float) dw->sprt.sprites[sprite].width;
++    if (h < 0) h = (float) dw->sprt.sprites[sprite].height;
++    logInfo("Sprite %s (%d) drawn at %.0f,%.0f size %.0fx%.0f\n", dw->sprt.sprites[sprite].name, (int) sprite, x, y, w * xscale, h * yscale);
++}
++#endif
++
+ static void flushBatch(GLRenderer* gl) {
+     GLModernRenderer* modernGl = (GLModernRenderer*) gl;
+ 
+@@ -369,6 +393,11 @@ static void flushBatch(GLRenderer* gl) {
+         glEnableVertexAttribArray(2);
+     }
+ 
++#ifdef PLATFORM_IOS
++    snprintf(iosLastDraw, sizeof(iosLastDraw), "Last draw: shader %d texture %u quads %d",
++        (int) gl->base.currentShader, modernGl->currentTextureId, (int) modernGl->batchCount);
++#endif
++
+     if (modernGl->batchType == BATCHTYPE_QUAD) {
+         glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, nullptr);
+     } else if (modernGl->batchType == BATCHTYPE_TRIANGLE) {
+@@ -380,6 +409,13 @@ static void flushBatch(GLRenderer* gl) {
+         glDisableVertexAttribArray(1);
+         glDisableVertexAttribArray(2);
+     }
++#ifdef PLATFORM_IOS
++    static int shaderDraws = 0;
++    if (gl->base.currentShader != -1 && shaderDraws < 40) {
++        logInfo("Shader draw %d: %s\n", ++shaderDraws, iosLastDraw);
++        glFinish();
++    }
++#endif
+ 
+     modernGl->batchCount = 0;
+     if (gl->base.currentShader == -1 && modernGl->batchLocalUV) glUniform1i(modernGl->uLocalUV, 0);
+@@ -604,6 +640,9 @@ static bool compileProgram(GMLShader* gmlShader, const char* name, const char* v
+         return false;
+     }
+     logInfo("GL: Compiling %s fragment shader\n", name);
++#ifdef PLATFORM_IOS
++    logInfo("%s\n", fragmentShaderSource);
++#endif
+ 
+     char* convertedFragmentShaderSource;
+ #if defined(__EMSCRIPTEN__)
+@@ -1289,8 +1328,14 @@ bool GLRenderer_ensureTextureLoaded(GLRenderer* gl, uint32_t pageId) {
+     gl->textureWidths[pageId] = w;
+     gl->textureHeights[pageId] = h;
+ 
++#ifdef PLATFORM_IOS
++    logInfo("Texture page %u: %dx%d\n", (unsigned) pageId, w, h);
++#endif
+     glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
+     glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++#ifdef PLATFORM_IOS
++    glFinish();
++#endif
+ 
+     free(pixels);
+ 
+diff --git a/src/loop.c b/src/loop.c
+index 08a21f0..2098954 100644
+--- a/src/loop.c
++++ b/src/loop.c
+@@ -915,6 +915,9 @@ int loop(CommandLineArgs args, const char *argv0) {
+ #ifdef ENABLE_MODERN_GL
+         if (gfx == MODERN_GL) {
+             renderer = GLRenderer_create();
++#ifdef PLATFORM_IOS
++            ((GLModernRenderer *)renderer)->hostFramebuffer = platformGetHostFramebuffer();
++#endif
+             hostFramebuffer = &((GLModernRenderer *)renderer)->hostFramebuffer;
+         }
+ #endif
+diff --git a/src/overlay_file_system.c b/src/overlay_file_system.c
+index 0e3d9ae..4cc64b8 100644
+--- a/src/overlay_file_system.c
++++ b/src/overlay_file_system.c
+@@ -63,6 +63,19 @@ static bool pathExists(const char* fullPath) {
+     return stat(fullPath, &st) == 0;
+ }
+ 
++#include "ios_find_file.h"
++#include "log.h"
++
++// Each missing file goes to the log once
++static void noteMissingFile(const char* path) {
++    static struct { char* key; bool value; }* seen = nullptr;
++    if (seen == nullptr) sh_new_strdup(seen);
++    if (0 > shgeti(seen, (char*) path)) {
++        shput(seen, (char*) path, true);
++        logInfo("File not found: %s\n", path);
++    }
++}
++
+ // Returns a heap-allocated full path for reads. Absolute inputs pass through as-is.
+ // For relative inputs, savePath wins if the file exists there, else bundlePath.
+ static char* resolveForRead(OverlayFileSystem* ofs, const char* relativePath) {
+@@ -80,6 +93,16 @@ static char* resolveForRead(OverlayFileSystem* ofs, const char* relativePath) {
+     }
+     free(saveFull);
+     char* bundleFull = joinPath(ofs->bundlePath, normalized);
++    if (!pathExists(bundleFull)) {
++        char* other = findIgnoringCase(ofs->savePath, normalized);
++        if (other == nullptr) other = findIgnoringCase(ofs->bundlePath, normalized);
++        if (other != nullptr) {
++            free(bundleFull);
++            bundleFull = other;
++        } else {
++            noteMissingFile(normalized);
++        }
++    }
+     free(normalized);
+     return bundleFull;
+ }
+diff --git a/src/platformdefs.h b/src/platformdefs.h
+index 221170b..80081db 100644
+--- a/src/platformdefs.h
++++ b/src/platformdefs.h
+@@ -151,6 +151,9 @@ bool platformGetScaledWindowSize(int32_t* outW, int32_t* outH);
+ void platformSetWindowSize(int32_t width, int32_t height);
+ void platformSetWindowTitle(const char* title);
+ void platformSleepUntil(uint64_t time);
++#ifdef PLATFORM_IOS
++uint32_t platformGetHostFramebuffer(void);
++#endif
+ 
+ extern InputRecording *globalInputRecording;
+ 
+diff --git a/src/renderer.h b/src/renderer.h
+index 06297d7..345ae20 100644
+--- a/src/renderer.h
++++ b/src/renderer.h
+@@ -8,6 +8,9 @@
+ #include "matrix_math.h"
+ #include "data_win.h"
+ #include "instance.h"
++#ifdef PLATFORM_IOS
++void iosNoteSprite(DataWin* dw, int32_t sprite, float x, float y, float xscale, float yscale, float w, float h);
++#endif
+ 
+ // GameMaker Blend Modes
+ #define bm_complex -1
+@@ -291,6 +294,9 @@ static inline void Renderer_drawSpriteNineSlice(Renderer* renderer, int32_t spri
+ 
+ // Stretched: draw_sprite_stretched(sprite, subimg, x, y, w, h)
+ static inline void Renderer_drawSpriteStretched(Renderer* renderer, int32_t spriteIndex, int32_t subimg, float x, float y, float w, float h, uint32_t color, float alpha) {
++#ifdef PLATFORM_IOS
++    iosNoteSprite(renderer->dataWin, spriteIndex, x, y, 1, 1, w, h);
++#endif
+     DataWin* dw = renderer->dataWin;
+     if (spriteIndex >= 0 && (uint32_t) spriteIndex < dw->sprt.count && dw->sprt.sprites[spriteIndex].nineSliceEnabled) {
+         Renderer_drawSpriteNineSlice(renderer, spriteIndex, subimg, x, y, w, h, false, false, 0.0f, x, y, color, alpha);
+@@ -308,6 +314,9 @@ static inline void Renderer_drawSpriteStretched(Renderer* renderer, int32_t spri
+ 
+ // Full version: draw_sprite_ext(sprite, subimg, x, y, xscale, yscale, rot, color, alpha)
+ static inline void Renderer_drawSpriteExt(Renderer* renderer, int32_t spriteIndex, int32_t subimg, float x, float y, float xscale, float yscale, float rot, uint32_t color, float alpha) {
++#ifdef PLATFORM_IOS
++    iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, -1, -1);
++#endif
+     DataWin* dw = renderer->dataWin;
+     int32_t tpagIndex = Renderer_resolveTPAGIndex(dw, spriteIndex, subimg);
+     if (0 > tpagIndex) return;
+@@ -364,6 +373,9 @@ static inline float Renderer_getSurfaceHeight(Renderer* renderer, int32_t surfac
+ 
+ // Draws part of a sprite with extended parameters (scale, rotation, color, alpha)
+ static inline void Renderer_drawSpritePartExt(Renderer* renderer, int32_t spriteIndex, int32_t subimg, float left, float top, float width, float height, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, uint32_t color, float alpha) {
++#ifdef PLATFORM_IOS
++    iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, width, height);
++#endif
+     DataWin* dw = renderer->dataWin;
+     int32_t tpagIndex = Renderer_resolveTPAGIndex(dw, spriteIndex, subimg);
+     if (0 > tpagIndex) return;
+@@ -421,6 +433,9 @@ static inline void Renderer_primitiveEnd(Renderer* renderer) {
+ 
+ // Full draw: draw_sprite_general(sprite, subimg, left, top, width, height, x, y, xscale, yscale, rot, c1, c2, c3, c4, alpha).
+ static inline void Renderer_drawSpriteGeneral(Renderer* renderer, int32_t spriteIndex, int32_t subimg, float left, float top, float width, float height, float x, float y, float xscale, float yscale, float angleDeg, uint32_t color1, uint32_t color2, uint32_t color3, uint32_t color4, float alpha) {
++#ifdef PLATFORM_IOS
++    iosNoteSprite(renderer->dataWin, spriteIndex, x, y, xscale, yscale, width, height);
++#endif
+     DataWin* dw = renderer->dataWin;
+     int32_t tpagIndex = Renderer_resolveTPAGIndex(dw, spriteIndex, subimg);
+     if (0 > tpagIndex) return;
+diff --git a/src/runner.c b/src/runner.c
+index 79f1121..b3e5fc9 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -1997,11 +1997,15 @@ static void initRoom(Runner* runner, int32_t roomIndex) {
+ 
+     // In GMS2, instances get their depth from their room layer, not the object definition.
+     // This must happen before firing Create events so scripts like scr_depth() read the layer depth.
+-    if (DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0) && DataWin_isVersionOlder(runner->dataWin, 2024, 14, 0, 0)) {
++    if (DataWin_isVersionAtLeast(runner->dataWin, 2, 0, 0, 0)) {
+         repeat(room->layerCount, li) {
+             RoomLayer* layer = &room->layers[li];
+             if (layer->type != RoomLayerType_Instances || layer->instancesData == nullptr) continue;
+             RoomLayerInstancesData* layerData = layer->instancesData;
++#ifdef PLATFORM_IOS
++            logInfo("Layer %s: depth %d, visible %d, %u instances\n", layer->name, (int) layer->depth,
++                (int) layer->visible, (unsigned) layerData->instanceCount);
++#endif
+             repeat(layerData->instanceCount, ii) {
+                 Instance* inst = hmget(runner->instancesById, layerData->instanceIds[layerData->instanceCount - 1 - ii]);
+                 if (inst != nullptr) {
+diff --git a/src/vm.c b/src/vm.c
+index 71fc079..c111514 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -3600,6 +3600,12 @@ VMContext* VM_create(DataWin* dataWin) {
+     }
+ 
+     logInfo("VM: Initialized with %u functions mapped\n", (uint32_t) shlen(ctx->codeIndexByName));
++#ifdef PLATFORM_IOS
++    repeat(dataWin->func.functionCount, i) {
++        if (ctx->funcCallCache[i].builtin == nullptr && 0 > ctx->funcCallCache[i].scriptCodeIndex)
++            logWarn("Missing function: %s\n", dataWin->func.functions[i].name);
++    }
++#endif
+ 
+     return ctx;
+ }
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 704942f..2931765 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -8741,6 +8741,8 @@ static RValue builtin_application_surface_draw_enable(VMContext* ctx, RValue* ar
+ }
+ 
+ // ===[ Gamepad Functions ]===
++STUB_RETURN_TRUE(gamepad_sdl_ok)
++STUB_RETURN_ZERO(gamepad_sdl_zero)
+ static RValue builtin_gamepad_get_device_count(VMContext* ctx, RValue* args, int32_t argCount) {
+     Runner* runner = ctx->runner;
+     if (runner == NULL || runner->gamepads == NULL) return RValue_makeReal(0.0);
+@@ -9102,6 +9104,8 @@ static int32_t findFreeTextFileSlot(Runner* runner) {
+     return -1;
+ }
+ 
++#include "ios_builtins.h"
++
+ static RValue builtin_file_exists(VMContext* ctx, RValue* args, int32_t argCount) {
+     REQUIRE_ARGC_AT_LEAST("file_exists", 1, RValue_makeBool(false));
+     const char* path = (args[0].type == RVALUE_STRING ? args[0].string : "");
+@@ -25194,6 +25198,31 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+ 
+     // Gamepad
+     VM_registerBuiltin(ctx, "gamepad_get_device_count", builtin_gamepad_get_device_count);
++    VM_registerBuiltin(ctx, "load_csv", builtin_load_csv);
++    VM_registerBuiltin(ctx, "gamepad_axis_count_sdl", builtin_gamepad_axis_count);
++    VM_registerBuiltin(ctx, "gamepad_axis_value_sdl", builtin_gamepad_axis_value);
++    VM_registerBuiltin(ctx, "gamepad_button_check_sdl", builtin_gamepad_button_check);
++    VM_registerBuiltin(ctx, "gamepad_button_check_pressed_sdl", builtin_gamepad_button_check_pressed);
++    VM_registerBuiltin(ctx, "gamepad_button_check_released_sdl", builtin_gamepad_button_check_released);
++    VM_registerBuiltin(ctx, "gamepad_button_count_sdl", builtin_gamepad_button_count);
++    VM_registerBuiltin(ctx, "gamepad_button_value_sdl", builtin_gamepad_button_value);
++    VM_registerBuiltin(ctx, "gamepad_get_axis_deadzone_sdl", builtin_gamepad_get_axis_deadzone);
++    VM_registerBuiltin(ctx, "gamepad_set_axis_deadzone_sdl", builtin_gamepad_set_axis_deadzone);
++    VM_registerBuiltin(ctx, "gamepad_get_button_threshold_sdl", builtin_gamepad_get_button_threshold);
++    VM_registerBuiltin(ctx, "gamepad_set_button_threshold_sdl", builtin_gamepad_set_button_threshold);
++    VM_registerBuiltin(ctx, "gamepad_get_description_sdl", builtin_gamepad_get_description);
++    VM_registerBuiltin(ctx, "gamepad_get_device_count_sdl", builtin_gamepad_get_device_count);
++    VM_registerBuiltin(ctx, "gamepad_hat_count_sdl", builtin_gamepad_hat_count);
++    VM_registerBuiltin(ctx, "gamepad_hat_value_sdl", builtin_gamepad_hat_value);
++    VM_registerBuiltin(ctx, "gamepad_is_connected_sdl", builtin_gamepad_is_connected);
++    VM_registerBuiltin(ctx, "gamepad_is_supported_sdl", builtin_gamepad_is_supported);
++    VM_registerBuiltin(ctx, "gamepad_init_sdl", builtin_gamepad_sdl_ok);
++    VM_registerBuiltin(ctx, "gamepad_update_sdl", builtin_gamepad_sdl_ok);
++    VM_registerBuiltin(ctx, "gamepad_quit_sdl", builtin_gamepad_sdl_ok);
++    VM_registerBuiltin(ctx, "gamepad_set_colour_sdl", builtin_gamepad_sdl_ok);
++    VM_registerBuiltin(ctx, "gamepad_set_vibration_sdl", builtin_gamepad_sdl_ok);
++    VM_registerBuiltin(ctx, "gamepad_get_power_level_sdl", builtin_gamepad_sdl_zero);
++    VM_registerBuiltin(ctx, "gamepad_get_connection_type_sdl", builtin_gamepad_sdl_zero);
+     VM_registerBuiltin(ctx, "gamepad_is_connected", builtin_gamepad_is_connected);
+     VM_registerBuiltin(ctx, "gamepad_button_check", builtin_gamepad_button_check);
+     VM_registerBuiltin(ctx, "gamepad_button_check_pressed", builtin_gamepad_button_check_pressed);

@@ -17,7 +17,7 @@ jobs:
       - name: Fetch runner and SDL
         run: |
           git init -q runner
-          git -C runner fetch -q --depth 1 https://github.com/bclarke123/undertale-ios.git 0e10ee36b840ac4a7ec6d7f5211b455374d518de
+          git -C runner fetch -q --depth 1 https://github.com/MrPowerGamerBR/Butterscotch.git 4ffed7f9e081764f79fbb213afed540ef158c4cf
           git -C runner checkout -q FETCH_HEAD
           git clone -q --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL.git deps/SDL
 
@@ -33,6 +33,7 @@ jobs:
             -DGAME_DIR="$PWD/placeholder" \
             -DIOS_APP_NAME="MMX Viral Nightmare" \
             -DIOS_BUNDLE_ID=com.hkl95.mmxvn \
+            -DENABLE_FMOD=OFF \
             -DENABLE_VM_STUB_LOGS=ON
           xcodebuild -project build/*.xcodeproj -scheme butterscotch -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath dd \
