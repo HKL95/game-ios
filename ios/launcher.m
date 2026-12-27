@@ -10,9 +10,24 @@ static NSString* g_env;
 
 static NSString* envPath(void) { return [g_folder stringByAppendingPathComponent:@"env.txt"]; }
 
+// What the converter chose for this game, packed into the app. Empty when it chose nothing.
+static NSString* gameDefaults(void) {
+    NSString* file = [NSBundle.mainBundle pathForResource:@"gamedefaults" ofType:@"env"];
+    NSString* text = file ? [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:NULL] : nil;
+    return text ?: @"";
+}
+
+static NSString* defaultEnv(void) {
+    char* text = Controls_defaultEnv(gameDefaults().UTF8String);
+    NSString* result = text ? [NSString stringWithUTF8String:text] : nil;
+    free(text);
+    return result ?: @(CONTROLS_DEFAULT_ENV);
+}
+
 static void useEnv(NSString* text) {
     g_env = [text copy];
-    Controls_parse(&iosControls, g_env.UTF8String);
+    // env.txt comes first so it wins; the game's choices fill whatever it leaves out
+    Controls_parse(&iosControls, [NSString stringWithFormat:@"%@\n%@", g_env, gameDefaults()].UTF8String);
 }
 
 static void saveEnv(NSString* text) {
@@ -101,7 +116,7 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
         case SECTION_TV: return 1;
         case SECTION_TOUCH: return 5;
         case SECTION_STICKS: return 3;
-        case SECTION_MAPPING: return MAPPED_COUNT;
+        case SECTION_MAPPING: return MAPPED_COUNT + 1; // the first row chooses gamepad or keyboard
         default: return 4;
     }
 }
@@ -119,8 +134,11 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
 
 - (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section {
     if (section == SECTION_TV) return @"On: the game fills the display and the phone holds the buttons. Off: the display mirrors the phone.";
-    if (section == SECTION_MAPPING) return @"What the game receives when you press each button, on a controller or on screen.";
-    if (section == SECTION_MORE) return @"These settings are saved in env.txt, in this app's Documents folder.";
+    if (section == SECTION_MAPPING)
+        return @"What the game receives when you press each button, on a controller or on screen. "
+               "With Keyboard, the KEY_ lines in env.txt say which key each one presses.";
+    if (section == SECTION_MORE)
+        return @"In this app's Documents folder: these settings in env.txt, your saves in save/.";
     return nil;
 }
 
@@ -228,7 +246,11 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
                                     changed:^(bool on) { setValue(@"RIGHT_STICK", on ? @"1" : @"0"); }];
         }
     }
-    if (path.section == SECTION_MAPPING) return [self mappingRow:MAPPED[path.row]];
+    if (path.section == SECTION_MAPPING) {
+        if (path.row == 0) return [self choiceRow:@"Game reads" key:@"INPUT" labels:@[@"Gamepad", @"Keyboard"]
+                                           values:@[@"gamepad", @"keyboard"] selected:c->keyboard ? 1 : 0];
+        return [self mappingRow:MAPPED[path.row - 1]];
+    }
 
     if (path.row == 0) return [self switchRow:@"Show this screen at launch" on:c->launcher
                                       changed:^(bool on) { setValue(@"LAUNCHER", on ? @"1" : @"0"); }];
@@ -263,7 +285,7 @@ static const int MAPPED[] = { BUTTON_A, BUTTON_B, BUTTON_X, BUTTON_Y, BUTTON_LB,
     } else if (path.section == SECTION_MORE && path.row == 2) {
         [self shareLogs:[tableView cellForRowAtIndexPath:path]];
     } else if (path.section == SECTION_MORE && path.row == 3) {
-        saveEnv(@(CONTROLS_DEFAULT_ENV));
+        saveEnv(defaultEnv());
         [tableView reloadData];
     }
 }
@@ -307,7 +329,7 @@ void Launcher_run(const char* folder) {
         NSString* text = [NSString stringWithContentsOfFile:envPath() encoding:NSUTF8StringEncoding error:NULL];
         if (text) useEnv(text);
         else if ([NSFileManager.defaultManager fileExistsAtPath:envPath()]) useEnv(@""); // unreadable: keep the file
-        else saveEnv(@(CONTROLS_DEFAULT_ENV));
+        else saveEnv(defaultEnv());
         if (!iosControls.launcher) return;
 
         for (int i = 0; i < 40 && !phoneScene(); i++) spin(0.05);

@@ -1,4 +1,4 @@
-name: Build iOS runner
+name: Build converter
 
 on:
   push:
@@ -9,10 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  runner:
+    name: iOS runner
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Fetch runner and SDL
         run: |
@@ -31,26 +32,63 @@ jobs:
           cmake -S runner -B build -G Xcode -DPLATFORM=ios \
             -DSDL3_SOURCE_DIR="$PWD/deps/SDL" \
             -DGAME_DIR="$PWD/placeholder" \
-            -DIOS_APP_NAME="MMX Viral Nightmare" \
-            -DIOS_BUNDLE_ID=com.hkl95.mmxvn \
+            -DIOS_APP_NAME="GameMaker Game" \
+            -DIOS_BUNDLE_ID=com.gmport.game \
             -DENABLE_FMOD=OFF \
             -DENABLE_VM_STUB_LOGS=ON
           xcodebuild -project build/*.xcodeproj -scheme butterscotch -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath dd \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
-      - name: Package unsigned IPA
+      - name: Package the runner
         run: |
           APP=$(find build dd -type d -name butterscotch.app -path '*Release-iphoneos*' | head -1)
           test -n "$APP"
-          mkdir Payload
+          mkdir Payload parts
           cp -R "$APP" Payload/
           rm Payload/butterscotch.app/data.win
           test -x Payload/butterscotch.app/butterscotch
-          zip -qry MMXVN-runner.ipa Payload
+          zip -qry parts/runner.ipa Payload
+          python3 tools/gm2ipa/list_builtins.py runner/src parts/builtins.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: MMXVN-runner
-          path: MMXVN-runner.ipa
+          name: runner
+          path: parts/
+          if-no-files-found: error
+
+  converter:
+    name: Windows converter
+    needs: runner
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: runner
+          path: parts
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Build GM2IPA.exe
+        run: |
+          python -m pip install --quiet pyinstaller==6.22.3 pillow==13.0.0
+          "$env:GITHUB_SHA".Substring(0, 7) | Out-File -Encoding ascii parts/version.txt
+          pyinstaller --noconfirm --onefile --windowed --name GM2IPA --paths tools/gm2ipa `
+            --add-data "parts/runner.ipa:." --add-data "parts/builtins.txt:." --add-data "parts/version.txt:." `
+            tools/gm2ipa/gm2ipa.py
+
+      - name: Test GM2IPA.exe
+        run: |
+          $run = Start-Process -FilePath dist/GM2IPA.exe -ArgumentList "--selftest", "selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt
+          exit $run.ExitCode
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: GM2IPA-windows
+          path: dist/GM2IPA.exe
           if-no-files-found: error

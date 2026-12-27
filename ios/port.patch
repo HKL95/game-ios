@@ -172,7 +172,7 @@ index 63d53f8..93e9227 100644
          logError("Audio: Failed to initialize playback device (error %d)\n", deviceResult);
          return;
 diff --git a/src/backends/sdl3.c b/src/backends/sdl3.c
-index 616e247..4c9190d 100644
+index 616e247..9a6cb2f 100644
 --- a/src/backends/sdl3.c
 +++ b/src/backends/sdl3.c
 @@ -10,6 +10,11 @@
@@ -290,7 +290,7 @@ index 616e247..4c9190d 100644
      fbWidth = reqW;
      fbHeight = reqH;
  
-@@ -209,10 +275,101 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
+@@ -209,10 +275,121 @@ bool platformInit(int reqW, int reqH, const char *title, bool headless, bool ful
          scr = SDL_GetWindowSurface(window);
  
      platformSetWindowFullscreen(fullscreen);
@@ -313,6 +313,7 @@ index 616e247..4c9190d 100644
 +}
 +
 +// The game gets one gamepad, on slot 0: every controller and the on-screen buttons together, remapped as env.txt says.
++// With INPUT=keyboard those buttons press keys instead, and the game sees no gamepad at all.
 +// One pad means nothing can be counted twice, and nothing depends on which slot a reconnected controller lands in.
 +static void combinePads(RunnerGamepadState* pads) {
 +    static ControlsStick stick;
@@ -337,7 +338,8 @@ index 616e247..4c9190d 100644
 +    }
 +    if (physical == 0) snprintf(pad->description, sizeof(pad->description), "Xbox 360 Controller");
 +    if (physical != lastPhysical) {
-+        logInfo("Controllers: %d%s%s\n", physical, physical ? ", " : "", physical ? pad->description : "");
++        logInfo("Controllers: %d%s%s%s\n", physical, physical ? ", " : "", physical ? pad->description : "",
++                iosControls.keyboard ? " (buttons press keys)" : "");
 +        lastPhysical = physical;
 +    }
 +
@@ -349,7 +351,26 @@ index 616e247..4c9190d 100644
 +    Controls_apply(&iosControls, held, axes, &stick, out);
 +
 +    unsigned input = 0;
-+    pad->connected = true;
++    for (int btn = 0; btn < GP_BUTTON_COUNT; btn++)
++        if (out[btn]) input |= 1u << btn;
++
++    static bool keysBefore[256];
++    bool keys[256] = {0};
++    const bool keyboard = iosControls.keyboard;
++    if (keyboard) {
++        Controls_keysHeld(&iosControls, out, keys);
++        memset(out, 0, sizeof(out));
++        memset(axes, 0, sizeof(axes));
++    }
++    // Only changes are sent, so a Bluetooth keyboard's own keys are left alone
++    for (int key = 0; key < 256; key++) {
++        if (keys[key] == keysBefore[key]) continue;
++        if (keys[key]) platformOverlayKeyDown(key);
++        else platformOverlayKeyUp(key);
++        keysBefore[key] = keys[key];
++    }
++
++    pad->connected = !keyboard;
 +    pad->jid = 0;
 +    for (int btn = 0; btn < GP_BUTTON_COUNT; btn++) {
 +        // buttonDownPrev was copied from last frame's combined state by the loop above
@@ -357,7 +378,6 @@ index 616e247..4c9190d 100644
 +        pad->buttonValue[btn] = out[btn] ? 1.0f : 0.0f;
 +        pad->buttonPressed[btn] = out[btn] && !pad->buttonDownPrev[btn];
 +        pad->buttonReleased[btn] = !out[btn] && pad->buttonDownPrev[btn];
-+        if (out[btn]) input |= 1u << btn;
 +    }
 +    memcpy(pad->axisValue, axes, sizeof(pad->axisValue));
 +    for (int i = 1; i < MAX_GAMEPADS; i++) {
@@ -367,7 +387,7 @@ index 616e247..4c9190d 100644
 +        memset(slot->buttonPressed, 0, sizeof(slot->buttonPressed));
 +        memset(slot->buttonReleased, 0, sizeof(slot->buttonReleased));
 +    }
-+    pads->connectedCount = 1;
++    pads->connectedCount = keyboard ? 0 : 1;
 +
 +    // What reached the game, for telling a stuck button apart from a game problem
 +    if (input != lastInput && inputLines < 600) {
@@ -392,7 +412,7 @@ index 616e247..4c9190d 100644
  void platformExit(void) {
      SDL_Quit();
  }
-@@ -286,8 +443,12 @@ void platformSwapBuffers(void) {
+@@ -286,8 +463,12 @@ void platformSwapBuffers(void) {
      }
  #endif
  #if defined(ENABLE_LEGACY_GL) || defined(ENABLE_MODERN_GL)
@@ -406,7 +426,7 @@ index 616e247..4c9190d 100644
  #endif
  }
  
-@@ -455,7 +616,10 @@ bool platformHandleEvents(void) {
+@@ -455,7 +636,10 @@ bool platformHandleEvents(void) {
                  break;
              case SDL_EVENT_GAMEPAD_ADDED: {
                  int device_index = e.cdevice.which;
@@ -418,7 +438,7 @@ index 616e247..4c9190d 100644
                      if (openControllers[i] == NULL) {
                          openControllers[i] = SDL_OpenGamepad(device_index);
                          break;
-@@ -480,6 +644,13 @@ bool platformHandleEvents(void) {
+@@ -480,6 +664,13 @@ bool platformHandleEvents(void) {
              case SDL_EVENT_QUIT:
                  should_exit = true;
                  break;
@@ -432,7 +452,7 @@ index 616e247..4c9190d 100644
              default:
                  break;
          }
-@@ -535,6 +706,11 @@ bool platformHandleEvents(void) {
+@@ -535,6 +726,11 @@ bool platformHandleEvents(void) {
          }
      }
  

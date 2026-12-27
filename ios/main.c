@@ -76,18 +76,24 @@ int main(int argc, char* argv[]) {
     static char dataWinPath[1024];
     snprintf(dataWinPath, sizeof(dataWinPath), "%sdata.win", SDL_GetBasePath());
 
-    // Saves go to the app's Documents folder, which is exposed in the Files app so saves can be copied to/from a PC
-    static char saveFolder[1024];
+    // Documents is exposed in the Files app. Settings and logs sit at its top, the game's saves in Documents/save/
+    static char documentsFolder[1024];
+    static char saveFolder[1100];
     const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
     if (documents == NULL) {
         logError("Could not resolve the Documents folder: %s\n", SDL_GetError());
         return 1;
     }
-    snprintf(saveFolder, sizeof(saveFolder), "%s", documents);
+    snprintf(documentsFolder, sizeof(documentsFolder), "%s", documents);
+    size_t length = strlen(documentsFolder);
+    if (length > 1 && documentsFolder[length - 1] == '/') documentsFolder[length - 1] = '\0';
+    mkdir(documentsFolder, 0755);
+    startLog(documentsFolder);
+    snprintf(saveFolder, sizeof(saveFolder), "%s/save", documentsFolder);
     mkdir(saveFolder, 0755);
-    startLog(saveFolder);
+    SaveFolder_adopt(documentsFolder, saveFolder, SDL_GetBasePath());
     SaveRepair_run(saveFolder);
-    Launcher_run(saveFolder);
+    Launcher_run(documentsFolder);
 
     CommandLineArgs args = {0};
 

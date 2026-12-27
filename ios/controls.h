@@ -22,8 +22,9 @@ enum { STICK_DPAD, STICK_ANALOG, STICK_OFF };
 
 typedef struct {
     int map[CONTROLS_BUTTONS]; // what the game receives for each button, -1 for nothing
+    int key[CONTROLS_BUTTONS]; // with keyboard on, the GameMaker key code each received button presses, 0 for none
     int touchMode, leftStick;
-    bool rightStick, haptics, floatingPad, launcher, externalDisplay;
+    bool rightStick, haptics, floatingPad, launcher, externalDisplay, keyboard;
     float touchSize, touchOpacity, deadzone;
 } ControlsConfig;
 
@@ -58,7 +59,38 @@ static const char* const CONTROLS_DEFAULT_ENV =
     "# Button mapping: MAP_<button you press>=<button the game receives>\n"
     "# A B X Y LB RB LT RT SELECT START L3 R3 UP DOWN LEFT RIGHT HOME NONE\n"
     "MAP_A=A\nMAP_B=B\nMAP_X=X\nMAP_Y=Y\nMAP_LB=LB\nMAP_RB=RB\nMAP_LT=LT\nMAP_RT=RT\n"
-    "MAP_SELECT=SELECT\nMAP_START=START\n";
+    "MAP_SELECT=SELECT\nMAP_START=START\n"
+    "\n"
+    "# How buttons reach the game: gamepad, or keyboard for a game without controller support\n"
+    "INPUT=gamepad\n"
+    "# With INPUT=keyboard, the key each button presses: a letter or digit, UP DOWN LEFT RIGHT ENTER SPACE SHIFT\n"
+    "# CONTROL ALT ESCAPE TAB BACKSPACE F1 to F12, or NONE\n"
+    "KEY_UP=UP\nKEY_DOWN=DOWN\nKEY_LEFT=LEFT\nKEY_RIGHT=RIGHT\n"
+    "KEY_A=Z\nKEY_B=X\nKEY_X=C\nKEY_Y=V\nKEY_LB=A\nKEY_RB=S\nKEY_LT=Q\nKEY_RT=W\n"
+    "KEY_START=ENTER\nKEY_SELECT=ESCAPE\n";
+
+static const struct { const char* name; int code; } CONTROLS_KEYS[] = {
+    {"UP", 38}, {"DOWN", 40}, {"LEFT", 37}, {"RIGHT", 39}, {"ENTER", 13}, {"SPACE", 32}, {"SHIFT", 16},
+    {"CONTROL", 17}, {"ALT", 18}, {"ESCAPE", 27}, {"TAB", 9}, {"BACKSPACE", 8}
+};
+#define CONTROLS_KEY_NAMES (sizeof(CONTROLS_KEYS) / sizeof(CONTROLS_KEYS[0]))
+
+// The key code for a name as written in env.txt: 0 for NONE, -1 if it is not a key
+static inline int Controls_keyNamed(const char* name) {
+    if (!strcasecmp(name, "NONE")) return 0;
+    if (name[0] != '\0' && name[1] == '\0') {
+        int c = name[0] >= 'a' && name[0] <= 'z' ? name[0] - 'a' + 'A' : name[0];
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : -1;
+    }
+    if (name[0] == 'F' || name[0] == 'f') {
+        char* end = NULL;
+        long number = strtol(name + 1, &end, 10);
+        if (end != name + 1 && *end == '\0' && number >= 1 && number <= 12) return 111 + (int)number;
+    }
+    for (size_t i = 0; i < CONTROLS_KEY_NAMES; i++)
+        if (!strcasecmp(name, CONTROLS_KEYS[i].name)) return CONTROLS_KEYS[i].code;
+    return !strcasecmp(name, "CTRL") ? 17 : !strcasecmp(name, "ESC") ? 27 : -1;
+}
 
 static inline void Controls_defaults(ControlsConfig* c) {
     for (int i = 0; i < CONTROLS_BUTTONS; i++) c->map[i] = i;
@@ -67,6 +99,10 @@ static inline void Controls_defaults(ControlsConfig* c) {
     c->rightStick = c->haptics = c->floatingPad = c->launcher = c->externalDisplay = true;
     c->touchSize = c->touchOpacity = 1.0f;
     c->deadzone = 0.35f;
+    c->keyboard = false;
+    static const char* const keys[CONTROLS_BUTTONS] = { "Z", "X", "C", "V", "A", "S", "Q", "W", "ESCAPE", "ENTER",
+                                                        "NONE", "NONE", "UP", "DOWN", "LEFT", "RIGHT", "NONE" };
+    for (int i = 0; i < CONTROLS_BUTTONS; i++) c->key[i] = Controls_keyNamed(keys[i]);
 }
 
 static inline int Controls_buttonNamed(const char* name) {
@@ -101,6 +137,11 @@ static inline void controlsSet(ControlsConfig* c, const char* key, const char* v
         c->leftStick = !strcasecmp(value, "analog") ? STICK_ANALOG : !strcasecmp(value, "off") ? STICK_OFF : STICK_DPAD;
     else if (!strcasecmp(key, "STICK_DEADZONE")) c->deadzone = controlsNumber(value, 0.1f, 0.8f, c->deadzone);
     else if (!strcasecmp(key, "RIGHT_STICK")) c->rightStick = controlsFlag(value, c->rightStick);
+    else if (!strcasecmp(key, "INPUT")) c->keyboard = !strcasecmp(value, "keyboard");
+    else if (!strncasecmp(key, "KEY_", 4)) {
+        int button = Controls_buttonNamed(key + 4), code = Controls_keyNamed(value);
+        if (button >= 0 && code >= 0) c->key[button] = code;
+    }
     else if (!strncasecmp(key, "MAP_", 4)) {
         int from = Controls_buttonNamed(key + 4), to = Controls_buttonNamed(value);
         if (from >= 0 && (to >= 0 || !strcasecmp(value, "NONE"))) c->map[from] = to;
@@ -140,6 +181,30 @@ static inline void Controls_parse(ControlsConfig* c, const char* text) {
         if (controlsLine(line, end, key, value, sizeof(key))) controlsSet(c, key, value);
         end = line > text ? line - 1 : text;
     }
+}
+
+static inline char* Controls_setValue(const char* text, const char* key, const char* value);
+
+// The env.txt written on first launch: the built-in one, with the values chosen for this game when the app was
+// made (gamedefaults.env, may be NULL). The caller frees it.
+static inline char* Controls_defaultEnv(const char* gameDefaults) {
+    char* text = strdup(CONTROLS_DEFAULT_ENV);
+    if (gameDefaults == NULL) return text;
+    // Last line first, so the first line for a key is the one that stays
+    size_t length = strlen(gameDefaults);
+    const char* end = gameDefaults + length;
+    while (text != NULL && end > gameDefaults) {
+        const char* line = end;
+        while (line > gameDefaults && line[-1] != '\n') line--;
+        char key[64], value[64];
+        if (controlsLine(line, end, key, value, sizeof(key))) {
+            char* next = Controls_setValue(text, key, value);
+            free(text);
+            text = next;
+        }
+        end = line > gameDefaults ? line - 1 : gameDefaults;
+    }
+    return text;
 }
 
 // Returns a new copy of the text with KEY=value: the first line for the key is rewritten, later ones are commented out,
@@ -191,7 +256,7 @@ static inline void Controls_apply(const ControlsConfig* c, const bool* held, flo
                                   bool* out) {
     bool source[CONTROLS_BUTTONS];
     memcpy(source, held, sizeof(source));
-    if (c->leftStick == STICK_DPAD) {
+    if (c->leftStick == STICK_DPAD || c->keyboard) { // a keyboard has no analog stick
         float x = axes[0], y = axes[1], absX = x < 0 ? -x : x, absY = y < 0 ? -y : y;
         float toward[4] = { -y, y, -x, x };
         for (int i = 0; i < 4; i++) {
@@ -203,7 +268,7 @@ static inline void Controls_apply(const ControlsConfig* c, const bool* held, flo
             if (on) source[BUTTON_UP + i] = true;
         }
     }
-    if (c->leftStick != STICK_ANALOG) axes[0] = axes[1] = 0.0f;
+    if (c->leftStick != STICK_ANALOG || c->keyboard) axes[0] = axes[1] = 0.0f;
     else {
         axes[0] = controlsDeadzone(axes[0], c->deadzone);
         axes[1] = controlsDeadzone(axes[1], c->deadzone);
@@ -214,6 +279,13 @@ static inline void Controls_apply(const ControlsConfig* c, const bool* held, flo
     memset(out, 0, sizeof(bool) * CONTROLS_BUTTONS);
     for (int i = 0; i < CONTROLS_BUTTONS; i++)
         if (source[i] && c->map[i] >= 0) out[c->map[i]] = true;
+}
+
+// The keys held down, given the buttons the game would receive. keys has 256 entries, indexed by key code.
+static inline void Controls_keysHeld(const ControlsConfig* c, const bool* buttons, bool* keys) {
+    memset(keys, 0, 256 * sizeof(bool));
+    for (int i = 0; i < CONTROLS_BUTTONS; i++)
+        if (buttons[i] && c->key[i] > 0 && c->key[i] < 256) keys[c->key[i]] = true;
 }
 
 #endif

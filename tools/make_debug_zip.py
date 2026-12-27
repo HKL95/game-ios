@@ -59,4 +59,4 @@ def main(game_dir, out_zip):
 if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):
         sys.exit("usage: make_debug_zip.py GAME_DIR [OUT.zip]")
-    main(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else "mmxvn-debug.zip")
+    main(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else "game-debug.zip")
