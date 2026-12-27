@@ -82,11 +82,15 @@ patch(MAIN, '#include "log.h"\n', r"""#include "log.h"
 #include <signal.h>
 #include <unistd.h>
 
+extern char iosLastDraw[256]; // filled in by gl_renderer.c
+
 static void crashHandler(int sig) {
     static const char* const header = "\n=== CRASH, signal ";
     char digits[3] = { (char)('0' + sig / 10), (char)('0' + sig % 10), '\n' };
     write(STDERR_FILENO, header, strlen(header));
     write(STDERR_FILENO, digits, sizeof(digits));
+    write(STDERR_FILENO, iosLastDraw, strlen(iosLastDraw));
+    write(STDERR_FILENO, "\n", 1);
     void* frames[64];
     backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
     signal(sig, SIG_DFL);
@@ -109,5 +113,38 @@ static void startLog(const char* folder) {
 }
 """)
 patch(MAIN, "    mkdir(saveFolder, 0755);\n", "    mkdir(saveFolder, 0755);\n    startLog(saveFolder);\n")
+
+# The first crash report was an abort() inside Apple's GL driver during glDrawElements
+GL = "src/gl/gl_renderer.c"
+patch(GL, "// ===[ Batch Flush ]===\n", r"""// ===[ Batch Flush ]===
+
+#ifdef PLATFORM_IOS
+char iosLastDraw[256];
+#endif
+""")
+patch(GL, "    if (modernGl->batchType == BATCHTYPE_QUAD) {\n        glDrawElements(", r"""#ifdef PLATFORM_IOS
+    {
+        GLint fbo = 0, program = 0, viewport[4] = { 0 };
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        GLenum error = glGetError();
+        snprintf(iosLastDraw, sizeof(iosLastDraw), "Last draw: fbo %d status 0x%X error 0x%X program %d shader %d texture %u viewport %dx%d quads %d",
+            fbo, status, error, program, (int) gl->base.currentShader, modernGl->currentTextureId,
+            viewport[2], viewport[3], (int) modernGl->batchCount);
+        static int reported = 0;
+        if ((status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) && reported++ < 20) logWarn("%s\\n", iosLastDraw);
+    }
+#endif
+
+    if (modernGl->batchType == BATCHTYPE_QUAD) {
+        glDrawElements(""")
+patch(GL, "    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);\n    glTexImage2D(",
+      """#ifdef PLATFORM_IOS
+    logInfo("Texture page %u: %dx%d, GL name %u\\n", (unsigned) pageId, w, h, gl->glTextures[pageId]);
+#endif
+    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
+    glTexImage2D(""")
 
 print("patched")
