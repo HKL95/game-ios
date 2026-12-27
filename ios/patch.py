@@ -147,4 +147,17 @@ patch(GL, "    glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);\n    glTexI
     glBindTexture(GL_TEXTURE_2D, gl->glTextures[pageId]);
     glTexImage2D(""")
 
+# The second log showed a GPU hang right after all 8 texture pages (mostly 8192x8192) were uploaded at launch:
+# load each page only when first drawn, and wait for each upload so they aren't submitted to the GPU together
+patch(MAIN, "    args.dataWinPath = dataWinPath;\n", "    args.dataWinPath = dataWinPath;\n    args.lazyTextures = true;\n")
+patch(GL, "    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);\n\n    free(pixels);\n\n    bool isPOT",
+      """    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+#ifdef PLATFORM_IOS
+    glFinish();
+#endif
+
+    free(pixels);
+
+    bool isPOT""")
+
 print("patched")
