@@ -153,11 +153,47 @@ patch(MAIN, "    args.dataWinPath = dataWinPath;\n", "    args.dataWinPath = dat
 patch(GL, "    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);\n\n    free(pixels);\n\n    bool isPOT",
       """    glTexImage2D(GL_TEXTURE_2D, 0, gl->textureFormat, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 #ifdef PLATFORM_IOS
-    glFinish();
+    iosGpuStep("texture upload done");
 #endif
 
     free(pixels);
 
     bool isPOT""")
+
+# Diagnostic: still hanging with on-demand textures, so wait on the GPU after each early step.
+# The driver's error then appears in the log straight after the step that caused it.
+patch(GL, "char iosLastDraw[256];\n", r"""char iosLastDraw[256];
+
+void iosGpuStep(const char* what) {
+    static int steps = 0;
+    if (steps >= 1500) return;
+    logInfo("Step %d: %s\n", ++steps, what);
+    glFinish();
+}
+""")
+patch(GL, """        glDisableVertexAttribArray(2);
+    }
+
+    modernGl->batchCount = 0;""", """        glDisableVertexAttribArray(2);
+    }
+#ifdef PLATFORM_IOS
+    iosGpuStep(iosLastDraw);
+#endif
+
+    modernGl->batchCount = 0;""")
+for args in ("0,\n        gl->currentPrimitive.vertexCount", "offset,\n        number"):
+    call = "    glDrawArrays(\n        mode,\n        " + args + "\n    );\n"
+    patch(GL, call, call + '#ifdef PLATFORM_IOS\n    iosGpuStep("primitive or vertex buffer draw");\n#endif\n')
+COMMON = "src/gl_common/gl_common.c"
+BLIT = "    glBlitFramebuffer(0, 0, fboWidth, fboHeight, sx, ey, ex, sy, GL_COLOR_BUFFER_BIT, GL_NEAREST);\n"
+patch(COMMON, BLIT, BLIT + '#ifdef PLATFORM_IOS\n    extern void iosGpuStep(const char* what);\n    iosGpuStep("blit to screen");\n#endif\n')
+SWAP = "        SDL_GL_SwapWindow(window);\n#endif\n}"
+patch(SDL3, SWAP, """        SDL_GL_SwapWindow(window);
+#ifdef PLATFORM_IOS
+    extern void iosGpuStep(const char* what);
+    iosGpuStep("frame shown");
+#endif
+#endif
+}""")
 
 print("patched")
