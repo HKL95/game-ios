@@ -211,11 +211,11 @@ static CGRect circle(CGFloat x, CGFloat y, CGFloat r) { return CGRectMake(x - r,
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    CGColorRef idle = ink(0.0, 0.18).CGColor;
-    CGColorRef active = ink(1.0, 0.45).CGColor;
-    for (int i = 0; i < BUTTON_TOTAL; i++) _layers[i].fillColor = _held[BUTTONS[i]] ? active : idle;
+    UIColor* idle = ink(0.0, 0.18);
+    UIColor* active = ink(1.0, 0.45);
+    for (int i = 0; i < BUTTON_TOTAL; i++) _layers[i].fillColor = (_held[BUTTONS[i]] ? active : idle).CGColor;
     const int directions[] = { BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT };
-    for (int i = 0; i < 4; i++) _arms[i].fillColor = _held[directions[i]] ? active : UIColor.clearColor.CGColor;
+    for (int i = 0; i < 4; i++) _arms[i].fillColor = (_held[directions[i]] ? active : UIColor.clearColor).CGColor;
     [CATransaction commit];
 }
 

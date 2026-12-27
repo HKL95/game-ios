@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 05f006a..3d5fa51 100644
+index 05f006a..549db68 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -27,9 +27,19 @@ elseif(PLATFORM STREQUAL "switch")
@@ -31,14 +31,16 @@ index 05f006a..3d5fa51 100644
      if(PLATFORM STREQUAL "webos")
          set(VM_GML_PROFILER_DEFAULT OFF)
          set(VM_TRACING_DEFAULT OFF)
-@@ -444,6 +454,17 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+@@ -444,6 +454,19 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
      elseif(PLATFORM STREQUAL "web")
          add_compile_definitions(PLATFORM_WEB)
          target_sources(butterscotch PRIVATE src/cli/args.c)
 +    elseif(PLATFORM STREQUAL "ios")
 +        add_compile_definitions(PLATFORM_IOS)
 +        target_sources(butterscotch PRIVATE src/ios/touch_overlay.m src/ios/external_display.m src/ios/launcher.m)
-+        target_compile_options(butterscotch PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
++        # Per file: the Xcode generator drops $<COMPILE_LANGUAGE:OBJC> options, which left these built without ARC
++        set_source_files_properties(src/ios/touch_overlay.m src/ios/external_display.m src/ios/launcher.m
++            PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 +        # miniaudio's CoreAudio backend uses AVAudioSession on iOS, so it has to be built as Objective-C
 +        set_source_files_properties(src/audio/miniaudio/ma_audio_system.c PROPERTIES LANGUAGE OBJC)
 +
@@ -49,7 +51,7 @@ index 05f006a..3d5fa51 100644
      else()
          set(VM_GML_PROFILER_DEFAULT ON)
          set(VM_TRACING_DEFAULT ON)
-@@ -576,6 +597,21 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+@@ -576,6 +599,21 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
          target_include_directories(butterscotch PRIVATE ${SDL2_INCLUDE_DIRS})
          target_link_directories(butterscotch PRIVATE ${SDL2_LIBRARY_DIRS})
          set(BACKEND_LIBRARIES ${SDL2_LIBRARIES})
@@ -71,7 +73,7 @@ index 05f006a..3d5fa51 100644
      elseif(BACKEND STREQUAL "sdl3")
          add_compile_definitions(USE_SDL3)
  
-@@ -665,6 +701,50 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+@@ -665,6 +703,50 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
          else()
              nx_create_nro(butterscotch NACP Butterscotch.nacp)
          endif()
@@ -122,7 +124,7 @@ index 05f006a..3d5fa51 100644
      elseif (PLATFORM STREQUAL "web")
          set_target_properties(butterscotch PROPERTIES SUFFIX ".mjs")
  
-@@ -713,12 +793,14 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+@@ -713,12 +795,14 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
          target_link_options(butterscotch PRIVATE -fsanitize=address)
      endif()
  
