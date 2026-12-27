@@ -72,4 +72,42 @@ ANCHOR = '    VM_registerBuiltin(ctx, "gamepad_get_device_count", builtin_gamepa
 patch(VM, ANCHOR, ANCHOR + "\n".join(lines) + "\n")
 patch(VM, "// ===[ Gamepad Functions ]===\n",
       "// ===[ Gamepad Functions ]===\nSTUB_RETURN_TRUE(gamepad_sdl_ok)\nSTUB_RETURN_ZERO(gamepad_sdl_zero)\n")
+# Keep the runner's messages and any crash in Documents, where the Files app can reach them
+MAIN = "src/ios/main.c"
+patch(MAIN, '#include "log.h"\n', r"""#include "log.h"
+
+#include <execinfo.h>
+#include <fcntl.h>
+#include <os/proc.h>
+#include <signal.h>
+#include <unistd.h>
+
+static void crashHandler(int sig) {
+    static const char* const header = "\n=== CRASH, signal ";
+    char digits[3] = { (char)('0' + sig / 10), (char)('0' + sig % 10), '\n' };
+    write(STDERR_FILENO, header, strlen(header));
+    write(STDERR_FILENO, digits, sizeof(digits));
+    void* frames[64];
+    backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void startLog(const char* folder) {
+    char path[1100], previous[1100];
+    snprintf(path, sizeof(path), "%s/butterscotch.log", folder);
+    snprintf(previous, sizeof(previous), "%s/butterscotch.previous.log", folder);
+    rename(path, previous); // so relaunching doesn't erase the last crash
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    close(fd);
+    const int signals[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
+    for (int i = 0; i < 6; i++) signal(signals[i], crashHandler);
+    fprintf(stderr, "Memory available at launch: %zu MB\n", os_proc_available_memory() / (1024 * 1024));
+}
+""")
+patch(MAIN, "    mkdir(saveFolder, 0755);\n", "    mkdir(saveFolder, 0755);\n    startLog(saveFolder);\n")
+
 print("patched")
